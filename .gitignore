@@ -1,0 +1,14 @@
+# Dépendances et build (régénérés par npm install / npm run build)
+node_modules/
+dist/
+
+# Secrets : certificats et clés privées (générés automatiquement au 1er lancement)
+certs/
+
+# Données : enregistrements de cours, logs, sauvegardes
+EDUCATION_SERVER/
+*.log
+
+# Outils locaux
+.claude/
+.env
