@@ -1,5 +1,6 @@
 # Taleem Lens
-n> New on this project? Read [HANDOVER.md](HANDOVER.md) first: context, decisions, test status, delivery and next steps.
+
+> New on this project? Read [HANDOVER.md](HANDOVER.md) first: context, decisions, test status, delivery and next steps.
 
 Classroom recording for schools. Teachers record their full screen and voice from Chrome (Chromebooks or laptops); every lesson is sent in small pieces to the school's admin laptop and filed as
 
