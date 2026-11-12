@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chromebook setup · Taleem Lens</title><link rel="stylesheet" href="doc.css"></head>
+<body><div class="wrap">
+<header class="doc"><div class="logo"><i></i></div><div><b>Taleem Lens</b><small>Chromebook setup · once per device, about 5 minutes</small></div></header>
+<button class="print-btn" onclick="print()">Print</button>
+<h1>Prepare a Chromebook (or a teacher's laptop)</h1>
+<p class="sub">Chrome only allows screen recording on secure pages. Each device therefore installs the school certificate once, then uses the Taleem Lens bookmark every day.</p>
+
+<div class="note"><p><b>The exact addresses</b> for your school are shown on the admin laptop: <b>Taleem Lens → System → Connect a Chromebook</b>. Below, <code>192.168.1.20</code> is only an example.</p></div>
+
+<h2>Chromebook</h2>
+<ol class="steps">
+<li><b>Connect to the school Wi-Fi</b>The same Wi-Fi as the admin laptop.</li>
+<li><b>Download the certificate</b>In Chrome, open <code>http://192.168.1.20:4000/ca.crt</code> (address from the System page). The file <code>taleem-lens-ca.crt</code> goes to <b>Downloads</b>.</li>
+<li><b>Open the certificate settings</b>In Chrome's address bar type <code>chrome://settings/certificates</code> and press <kbd>Enter</kbd>.<br>
+(Or: Chrome menu ⋮ → Settings → Privacy and security → Security → Manage certificates.)</li>
+<li><b>Import into "Authorities"</b>Click the <b>Authorities</b> tab → <b>Import</b> → choose <code>taleem-lens-ca.crt</code> in Downloads.<br>
+On newer Chrome versions: <b>Local certificates</b> → <b>Custom</b> → <b>Installed by you</b> → <b>Import</b>.</li>
+<li><b>Tick "Trust this certificate for identifying websites"</b>Then <b>OK</b>. The certificate "Taleem Lens School CA" appears in the list.</li>
+<li><b>Open Taleem Lens and bookmark it</b>Open <code>https://192.168.1.20:4443</code>. The page must open <b>without a security warning</b>. Press <kbd>Ctrl</kbd>+<kbd>D</kbd> to bookmark it, and name it "Taleem Lens".</li>
+<li><b>Test</b>Record a lesson → choose a teacher → code → <b>Start recording</b> → choose <b>Entire screen</b> → <b>Share</b>. Stop after 1 minute and check the lesson in the Dashboard.</li>
+</ol>
+<div class="warn"><p><b>A security warning ("Your connection is not private")?</b> The certificate is not installed, or "Trust this certificate for identifying websites" was not ticked. Do steps 3–5 again. Do not click "Proceed anyway": recording will not work on an untrusted page.</p></div>
+
+<h2>Teacher laptop with Windows</h2>
+<ol class="steps">
+<li><b>Download</b>In Chrome or Edge, open <code>http://192.168.1.20:4000/ca.crt</code>.</li>
+<li><b>Install</b>Double-click <code>taleem-lens-ca.crt</code> → <b>Install Certificate</b> → <b>Current User</b> → <b>Place all certificates in the following store</b> → <b>Browse</b> → <b>Trusted Root Certification Authorities</b> → Next → Finish → <b>Yes</b>.</li>
+<li><b>Restart Chrome</b>Then open <code>https://192.168.1.20:4443</code> and bookmark it.</li>
+</ol>
+
+<h2>Many Chromebooks managed with Google Admin</h2>
+<p>If the school's Chromebooks are managed in the Google Admin console, do this once for all of them:</p>
+<ol class="steps">
+<li><b>Upload the certificate</b>Download <code>taleem-lens-ca.crt</code> on any computer. In <code>admin.google.com</code> → <b>Devices → Networks → Certificates</b> → choose the organizational unit → <b>Add certificate</b> → upload the file → tick <b>Chromebook</b> under "Certificate authority" → Save.</li>
+<li><b>Allow screen capture</b><b>Devices → Chrome → Settings → Users &amp; browsers</b> → "Screen video capture" and "Screen capture": <b>Allow</b>.</li>
+<li><b>Add the bookmark</b>Same page → "Managed bookmarks": add "Taleem Lens" with the address <code>https://192.168.1.20:4443</code>.</li>
+</ol>
+<p>Changes reach the Chromebooks within a few minutes (or after a restart).</p>
+
+<h2>Good to know</h2>
+<ul>
+<li>Teachers must choose <b>Entire screen</b> (not a window or a tab) so everything is recorded.</li>
+<li>Turn on <b>Share system audio</b> in the sharing window to record the sound of videos played in class (available on recent ChromeOS versions).</li>
+<li>Chrome shows "taleem-lens is sharing your screen" during the whole lesson: recording is never hidden.</li>
+<li>If the Wi-Fi drops, recording continues; the pieces are kept on the Chromebook and sent when the Wi-Fi comes back, even if the tab was closed (reopen Taleem Lens with the same teacher).</li>
+</ul>
+<footer>Taleem Lens 1.0 · Chromebook setup</footer>
+</div></body></html>

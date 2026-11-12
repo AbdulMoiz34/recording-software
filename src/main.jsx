@@ -4,6 +4,7 @@ import '@fontsource-variable/plus-jakarta-sans';
 import App from './App.jsx';
 import { clog, installGlobalErrorLog } from './clientlog.js';
 import './styles.css';
+import './product.css';
 
 installGlobalErrorLog();
 

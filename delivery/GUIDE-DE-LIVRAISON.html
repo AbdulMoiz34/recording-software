@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guide de livraison · Taleem Lens</title><link rel="stylesheet" href="../docs/doc.css"></head>
+<body><div class="wrap">
+<header class="doc"><div class="logo"><i></i></div><div><b>Taleem Lens 1.0</b><small>Guide de livraison · pour Gamaliel (document interne, ne pas envoyer au client)</small></div></header>
+<button class="print-btn" onclick="print()">Imprimer</button>
+<h1>Livrer Taleem Lens au client</h1>
+<p class="sub">Le logiciel se configure seul chez eux : aucune question à leur poser. Ce guide dit quoi envoyer, comment se passe l'installation et comment clôturer le projet.</p>
+
+<h2>1. Ce que tu livres</h2>
+<table>
+<tr><th>Élément</th><th>Où</th><th>À qui</th></tr>
+<tr><td><b>TaleemLens-1.0.0.zip</b><br>Le logiciel complet, Node.js inclus. Rien d'autre à installer.</td><td><code>release\</code></td><td>Client</td></tr>
+<tr><td>5 guides en anglais (installation, Chromebook, enseignant, admin, dépannage)</td><td>Dans le ZIP (<code>docs\</code>) et dans l'app (menu <b>Help</b>)</td><td>Client</td></tr>
+<tr><td><b>Acceptance checklist</b> (recette + signature)</td><td><code>delivery\acceptance-checklist.html</code></td><td>Client, à la fin du pilote</td></tr>
+<tr><td>Ce guide</td><td><code>delivery\GUIDE-DE-LIVRAISON.html</code></td><td>Toi seulement</td></tr>
+</table>
+<div class="note"><p>Le ZIP pèse environ 40 Mo : envoie-le par Google Drive ou WeTransfer, pas en pièce jointe d'e-mail.</p></div>
+
+<h2>2. Avant d'envoyer : teste l'installateur une fois</h2>
+<p>L'installateur modifie Windows (tâche de démarrage, pare-feu, veille) : il est fait pour le PC de l'école. Pour le tester sans toucher à ton PC, utilise <b>Windows Sandbox</b>, un Windows jetable inclus dans Windows 11 Pro :</p>
+<ol class="steps">
+<li><b>Activer Windows Sandbox (une seule fois)</b>Menu Démarrer → « Activer ou désactiver des fonctionnalités Windows » → cocher <b>Windows Sandbox</b> → OK → redémarrer.</li>
+<li><b>Lancer la Sandbox</b>Menu Démarrer → <b>Windows Sandbox</b>. Une fenêtre Windows vierge s'ouvre.</li>
+<li><b>Copier le ZIP dedans</b>Copier <code>TaleemLens-1.0.0.zip</code> sur ton PC, coller dans le Bureau de la Sandbox, extraire.</li>
+<li><b>Double-cliquer INSTALL.bat</b>Vérifier : message vert, Taleem Lens s'ouvre sur l'assistant de configuration (dans Edge, Chrome n'étant pas installé dans la Sandbox).</li>
+<li><b>Faire la configuration</b>Comme le client. Quand tu fermes la Sandbox, tout est effacé.</li>
+</ol>
+
+<h2>3. Le message d'envoi au client</h2>
+<p>Exemple à adapter (anglais) :</p>
+<div class="ok"><p>
+Dear Isaac,<br><br>
+Taleem Lens 1.0 is ready. Here is the installation package: [link].<br><br>
+<b>What to do:</b><br>
+1. On the admin laptop, plug in the 1 TB drive and connect to the school Wi-Fi.<br>
+2. Unzip the package and double-click <b>INSTALL.bat</b>, then click "Yes".<br>
+3. Taleem Lens opens: follow the 5-minute setup (school name, your admin account, the drive, subjects, classes, teachers). Print the teacher code cards at the end.<br>
+4. Prepare each Chromebook with the "Chromebook setup" guide (Taleem Lens → System shows the exact addresses).<br><br>
+Everything is explained in the guides (inside the package and in Taleem Lens → Help). I suggest we do the installation together in a 1-hour video call: tell me a time that suits you.<br><br>
+Best regards,<br>Gamaliel
+</p></div>
+
+<h2>4. La séance d'installation à distance (1 h, en visio)</h2>
+<p>Idéalement avec AnyDesk sur le PC admin, ou en guidant la personne sur place par partage d'écran (Google Meet / Zoom).</p>
+<ol class="steps">
+<li><b>5 min : préparation</b>PC admin branché, disque de 1 To branché, Wi-Fi de l'école, Chrome installé.</li>
+<li><b>5 min : installation</b>INSTALL.bat → Oui → répondre <kbd>Y</kbd> si on demande de passer le réseau en « Private ».</li>
+<li><b>10 min : configuration</b>C'est <b>eux</b> qui saisissent : nom de l'école, leur compte admin (ils choisissent le mot de passe, tu ne le connais pas), disque, matières, classes, enseignants. Impression des cartes de codes.</li>
+<li><b>10 min : adresse fixe</b>Avec leur technicien : réservation DHCP dans le routeur (guide d'installation, section 4). Si impossible tout de suite, ce n'est pas bloquant.</li>
+<li><b>15 min : un Chromebook</b>Installer le certificat, ajouter le favori, faire un vrai enregistrement de 2 minutes, le regarder dans le tableau de bord.</li>
+<li><b>5 min : test de redémarrage</b>Redémarrer le PC admin : Taleem Lens doit fonctionner sans rien lancer.</li>
+<li><b>Fin</b>Les autres Chromebooks, ils les font seuls avec le guide. Démarrer la semaine pilote.</li>
+</ol>
+
+<h2>5. Semaine pilote puis clôture</h2>
+<ul>
+<li>1 ou 2 enseignants pendant 1 semaine. Demande-leur une photo de la page <b>System</b> en fin de semaine.</li>
+<li>Puis tous les enseignants.</li>
+<li>Recette avec <b>acceptance-checklist.html</b> : vous cochez ensemble, signature → déclenche le solde.</li>
+</ul>
+
+<h2>6. Après la livraison</h2>
+<table>
+<tr><th>Situation</th><th>Que faire</th></tr>
+<tr><td>Nouvelle version</td><td>Tu changes la version dans <code>package.json</code>, tu lances <code>npm run package</code>, tu envoies le nouveau ZIP. Ils double-cliquent INSTALL.bat : réglages et vidéos sont conservés.</td></tr>
+<tr><td>Ils ont un problème</td><td>Demande une photo de la page System + les fichiers <code>server.log</code>, <code>client.log</code> (dans <code>EDUCATION_SERVER\system_logs</code>) et <code>C:\TaleemLens\data\server-console.log</code>.</td></tr>
+<tr><td>Tous les admins ont perdu leur mot de passe</td><td>Sur le PC admin : double-clic sur <code>C:\TaleemLens\RESET-ADMIN.bat</code> → nom d'utilisateur + nouveau mot de passe. Conseille-leur dès l'installation d'avoir 2 administrateurs.</td></tr>
+<tr><td>Le PC admin est remplacé</td><td>Guide d'installation, section 7 « Replace the admin laptop » : les réglages sont copiés automatiquement sur le disque des vidéos.</td></tr>
+</table>
+
+<h2>7. Fabriquer le paquet (pour toi)</h2>
+<p>Dans le dossier <code>Bureau\taleem-lens</code> :</p>
+<ul>
+<li><code>npm run test</code> : 34 tests automatiques de l'API (comptes, codes, enregistrement, sauvegarde, sécurité).</li>
+<li><code>npm run package</code> : construit <code>release\TaleemLens-&lt;version&gt;.zip</code>.</li>
+</ul>
+<footer>Taleem Lens 1.0 · document interne</footer>
+</div></body></html>

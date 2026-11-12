@@ -84,6 +84,10 @@ export default function Admin() {
         </div>
       </header>
 
+      {storage?.capacity && storage.freeOnDisk / storage.capacity < 0.1 && (
+        <div className="alert error"><Icon name="drive" />The recordings drive is almost full ({mb(storage.freeOnDisk)} left). Delete old lessons, plug in a bigger drive, or turn on automatic clean-up in Settings → Recording.</div>
+      )}
+
       <div className="kpis">
         <Kpi icon="video" tone="emerald" label="Lessons saved" value={storage?.count ?? '—'} />
         <Kpi icon="clock" tone="sky" label="Hours recorded" value={storage ? storage.recordedHours.toFixed(1) : '—'} />
@@ -126,7 +130,7 @@ export default function Admin() {
 
         <section className="card storage">
           <div className="card-head">
-            <h3 className="card-title">Storage · 1 TB drive</h3>
+            <h3 className="card-title">Storage · recordings drive</h3>
             <span className="muted small">{storage?.bytesPerHour ? 'based on real lessons' : 'estimate'}</span>
           </div>
           <div className="storage-body">
@@ -150,8 +154,6 @@ export default function Admin() {
           </div>
         </section>
       </div>
-
-      <ConnectDevice />
 
       <section className="card library">
         <div className="card-head">
@@ -220,46 +222,6 @@ export default function Admin() {
           {toast.undo && <button className="link" onClick={() => { const u = toast.undo; setToast(null); u(); }}><Icon name="undo" size={14} />Undo</button>}
         </div>, document.body)}
     </div>
-  );
-}
-
-function ConnectDevice() {
-  const [net, setNet] = useState(null);
-  const [copied, setCopied] = useState('');
-  useEffect(() => { fetch('/api/network').then((r) => r.json()).then(setNet).catch(() => {}); }, []);
-  if (!net) return null;
-  const url = net.urls[0];
-  const host = url ? new URL(url).hostname : null;
-  const caLink = host ? `http://${host}:${net.httpPort}/ca.crt` : null;
-  const copy = (t) => { navigator.clipboard?.writeText(t); setCopied(t); setTimeout(() => setCopied(''), 1500); };
-
-  return (
-    <section className="card connect">
-      <div className="card-head">
-        <h3 className="card-title"><Icon name="laptop" size={18} />Connect a Chromebook</h3>
-        <span className="muted small">same Wi-Fi as this laptop</span>
-      </div>
-      {!url ? (
-        <p className="muted">This laptop is not connected to a network. Connect it to the school Wi-Fi, then restart Taleem Lens.</p>
-      ) : (
-        <ol className="steps">
-          <li>
-            <span className="n">1</span>
-            <div><b>Download the school certificate</b><p>On the Chromebook, open this address. Do it once per device.</p>
-              <div className="url-row"><code>{caLink}</code><button className="btn ghost sm" onClick={() => copy(caLink)}>{copied === caLink ? 'Copied' : 'Copy'}</button></div></div>
-          </li>
-          <li>
-            <span className="n">2</span>
-            <div><b>Install it</b><p>Settings → Privacy and security → Manage certificates → <b>Authorities</b> → Import. Choose the file, then tick <b>Trust this certificate for identifying websites</b>.</p></div>
-          </li>
-          <li>
-            <span className="n">3</span>
-            <div><b>Open Taleem Lens</b><p>Bookmark this address on the Chromebook, then go to Record a lesson.</p>
-              <div className="url-row"><code>{url}</code><button className="btn ghost sm" onClick={() => copy(url)}>{copied === url ? 'Copied' : 'Copy'}</button></div></div>
-          </li>
-        </ol>
-      )}
-    </section>
   );
 }
 

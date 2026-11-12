@@ -10,13 +10,8 @@ const QUALITY = {
   economy: { label: 'Economy', sub: 'saves disk', video: 450_000 },
 };
 const AUDIO_BPS = 64_000;
-const SEGMENTS = [
-  { label: '30 min', sub: 'production', ms: 30 * 60_000 },
-  { label: '2 min', sub: 'demo', ms: 2 * 60_000 },
-  { label: '1 min', sub: 'demo', ms: 60_000 },
-];
-
-const insecureMsg = 'Screen recording needs a secure address. Open the https:// address shown in Admin dashboard → Connect a Chromebook.';
+const insecureMsg = 'Screen recording needs the secure address (https://…:4443). Ask the administrator: it is shown in System → Connect a Chromebook.';
+const remember = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } return null; };
 
 function pickMime() {
   // VP8 first: lighter to encode, safer on entry-level Chromebooks
@@ -26,9 +21,10 @@ function pickMime() {
   return '';
 }
 
-export default function Teacher({ onStatus }) {
+export default function Teacher({ teacher, onSignOut, onStatus }) {
   const [config, setConfig] = useState(null);
-  const [form, setForm] = useState({ teacherId: '', subject: '', className: '', quality: 'standard', segmentMs: SEGMENTS[0].ms });
+  const [form, setForm] = useState({ subject: '', className: '' });
+  const [restored, setRestored] = useState(0);
   const [state, setState] = useState('idle'); // idle | starting | recording | stopping
   const [error, setError] = useState('');
   const [warn, setWarn] = useState('');
@@ -42,10 +38,14 @@ export default function Teacher({ onStatus }) {
   const levelRef = useRef(null);
 
   useEffect(() => {
-    fetch('/api/config').then((x) => x.json()).then((c) => {
+    fetch('/api/public').then((x) => x.json()).then((c) => {
       setConfig(c);
-      setForm((f) => ({ ...f, teacherId: c.teachers[0].id, subject: c.subjects[0], className: c.classes[1] }));
-    }).catch(() => setError('Cannot reach the school server. Is the admin laptop on?'));
+      const last = (k, list) => { const v = remember(`tl-${teacher.id}-${k}`); return list.includes(v) ? v : list[0] || ''; };
+      setForm({ subject: last('subject', c.subjects), className: last('class', c.classes) });
+    }).catch(() => setError('Cannot reach the school server. Check the Wi-Fi and that the admin laptop is on.'));
+    // one uploader for the whole page: it also sends pieces left by an earlier, interrupted lesson
+    r.current.uploader = new Uploader(setNet);
+    r.current.uploader.restore().then((n) => { if (n) { setRestored(n); clog('info', `restored ${n} waiting piece(s) from an earlier lesson`); } });
     return () => cleanup();
   }, []);
 
@@ -129,7 +129,6 @@ export default function Teacher({ onStatus }) {
     // If the teacher clicks Chrome's own "Stop sharing" button
     c.display.getVideoTracks()[0].addEventListener('ended', () => stop());
 
-    c.uploader = new Uploader(setNet);
     c.sessionId = crypto.randomUUID();
     c.sessionStart = Date.now();
     c.segIndex = 0;
@@ -155,12 +154,12 @@ export default function Teacher({ onStatus }) {
     const index = ++c.segIndex;
     // Create the recorder first: if the browser refuses, no empty file is created on the server
     const rec = new MediaRecorder(c.stream, {
-      mimeType: c.mime, videoBitsPerSecond: QUALITY[form.quality].video, audioBitsPerSecond: AUDIO_BPS,
+      mimeType: c.mime, videoBitsPerSecond: (QUALITY[config.recording.quality] || QUALITY.standard).video, audioBitsPerSecond: AUDIO_BPS,
     });
     setSegInfo({ index, path: '', startedAt });
     c.uploader.push({
       type: 'create',
-      body: { segmentId, sessionId: c.sessionId, teacherId: form.teacherId, subject: form.subject, className: form.className, startedAt },
+      body: { segmentId, sessionId: c.sessionId, subject: form.subject, className: form.className, startedAt },
       onDone: (d) => setSegInfo((s) => (s.index === index ? { ...s, path: d.path } : s)),
     });
     rec.onerror = (e) => clog('error', 'MediaRecorder error: ' + (e?.error?.name || '') + ' ' + (e?.error?.message || ''));
@@ -181,7 +180,7 @@ export default function Teacher({ onStatus }) {
     });
     rec.start(5000); // one piece every 5 seconds
     c.current = { rec, stopped };
-    c.rotateTimer = setTimeout(rotate, form.segmentMs);
+    c.rotateTimer = setTimeout(rotate, segMs);
   }
 
   function rotate() {
@@ -205,58 +204,48 @@ export default function Teacher({ onStatus }) {
     setState('idle');
   }
 
-  const q = QUALITY[form.quality];
-  const estPer30 = ((q.video + AUDIO_BPS) * 1800) / 8;
-  const segTotal = form.segmentMs / 1000;
+  const segMs = (config?.recording.segmentMinutes || 30) * 60_000;
+  const segTotal = segMs / 1000;
   const segDone = state === 'recording' ? Math.min(segTotal, (Date.now() - segInfo.startedAt) / 1000) : 0;
   const busy = state !== 'idle';
   const live = state === 'recording' || state === 'stopping';
-  const teacher = config?.teachers.find((t) => t.id === form.teacherId);
-  const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
+  const set = (k) => (v) => { setForm((f) => ({ ...f, [k]: v })); remember(`tl-${teacher.id}-${k === 'className' ? 'class' : k}`, v); };
 
   return (
     <div className="page">
       <header className="page-head">
         <div>
-          <span className="crumb">Teacher</span>
+          <span className="crumb">{config?.schoolName || 'Teacher'}</span>
           <h1>Record a lesson</h1>
           <p>Your full screen and voice are recorded and saved on the school server automatically.</p>
+        </div>
+        <div className="who-chip">
+          <span className={'avatar sm tone-' + tone(teacher.name)}>{initials(teacher.name)}</span>
+          <span><b>{teacher.name}</b><small>{teacher.id}</small></span>
+          <button className="btn ghost sm" disabled={busy} title={busy ? 'Stop the recording first' : ''} onClick={onSignOut}>Sign out</button>
         </div>
       </header>
 
       {!window.isSecureContext && !error && <div className="alert warn"><Icon name="shield" />{insecureMsg}</div>}
       {error && <div className="alert error"><Icon name="x" />{error}</div>}
       {warn && <div className="alert warn"><Icon name="mic" />{warn}</div>}
+      {net.authLost && <div className="alert warn"><Icon name="shield" />You were signed out. {net.queued} piece(s) are kept safely on this device: sign in again to send them.</div>}
+      {restored > 0 && !busy && (net.queued > 0
+        ? <div className="alert info"><Icon name="wifi" />Sending {net.queued} piece(s) of an earlier lesson that was interrupted…</div>
+        : <div className="alert ok"><Icon name="checkCircle" />The earlier interrupted lesson was saved on the server.</div>)}
 
       <div className="rec-layout">
         <section className="card setup">
           <h3 className="card-title">Lesson details</h3>
 
-          <div className="field">
-            <span className="field-label">Teacher</span>
-            <div className={'teacher-select' + (busy ? ' disabled' : '')}>
-              <span className={'avatar tone-' + tone(teacher?.name)}>{initials(teacher?.name)}</span>
-              <select disabled={busy} value={form.teacherId} onChange={(e) => set('teacherId')(e.target.value)}>
-                {config?.teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-              </select>
-              <span className="teacher-id">{form.teacherId}</span>
-            </div>
-          </div>
-
           <Chips label="Subject" items={config?.subjects} value={form.subject} onChange={set('subject')} disabled={busy} />
           <Chips label="Class" items={config?.classes} value={form.className} onChange={set('className')} disabled={busy} />
 
-          <div className="two">
-            <Segmented label="Quality" disabled={busy} value={form.quality} onChange={set('quality')}
-              options={Object.entries(QUALITY).map(([k, v]) => ({ value: k, label: v.label, sub: v.sub }))} />
-            <Segmented label="New file every" disabled={busy} value={form.segmentMs} onChange={set('segmentMs')}
-              options={SEGMENTS.map((s) => ({ value: s.ms, label: s.label, sub: s.sub }))} />
-          </div>
-          <p className="hint"><Icon name="drive" size={15} />About <b>{mb(estPer30)}</b> per 30 minutes at this quality.</p>
+          <p className="hint"><Icon name="clock" size={15} />A new file is saved every <b>{config?.recording.segmentMinutes || 30} minutes</b>.</p>
 
           <div className="setup-foot">
             {state === 'idle' || state === 'starting' ? (
-              <button className="btn rec-btn" disabled={!config || state === 'starting'} onClick={start}>
+              <button className="btn rec-btn" disabled={!config || !form.subject || !form.className || state === 'starting'} onClick={start}>
                 <span className="rec-dot" />{state === 'starting' ? 'Choose your screen…' : 'Start recording'}
               </button>
             ) : (
@@ -275,7 +264,7 @@ export default function Teacher({ onStatus }) {
               <div className="stage-empty">
                 <div className="stage-ic"><Icon name="monitor" size={30} /></div>
                 <b>Your screen will appear here</b>
-                <span>{teacher ? `${teacher.name} · ${nice(form.subject)} · ${nice(form.className)}` : 'Loading…'}</span>
+                <span>{config ? `${teacher.name} · ${nice(form.subject)} · ${nice(form.className)}` : 'Loading…'}</span>
               </div>
             )}
             <div className="stage-top">
@@ -325,6 +314,17 @@ export default function Teacher({ onStatus }) {
 }
 
 function Chips({ label, items = [], value, onChange, disabled }) {
+  // many classes: a list is easier than chips
+  if (items.length > 14) {
+    return (
+      <div className="field">
+        <span className="field-label">{label}</span>
+        <select disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)}>
+          {items.map((i) => <option key={i} value={i}>{nice(i)}</option>)}
+        </select>
+      </div>
+    );
+  }
   return (
     <div className="field">
       <span className="field-label">{label}</span>
@@ -337,20 +337,6 @@ function Chips({ label, items = [], value, onChange, disabled }) {
   );
 }
 
-function Segmented({ label, options, value, onChange, disabled }) {
-  return (
-    <div className="field">
-      <span className="field-label">{label}</span>
-      <div className="seg">
-        {options.map((o) => (
-          <button key={o.value} type="button" disabled={disabled} className={value === o.value ? 'on' : ''} onClick={() => onChange(o.value)}>
-            <b>{o.label}</b><small>{o.sub}</small>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 function Stat({ label, value }) {
   return <div className="stat"><small>{label}</small><b>{value}</b></div>;

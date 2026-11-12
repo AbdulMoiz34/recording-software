@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Troubleshooting · Taleem Lens</title><link rel="stylesheet" href="doc.css"></head>
+<body><div class="wrap">
+<header class="doc"><div class="logo"><i></i></div><div><b>Taleem Lens</b><small>Troubleshooting</small></div></header>
+<button class="print-btn" onclick="print()">Print</button>
+<h1>Something does not work</h1>
+<p class="sub">Find the problem below. Start with the <b>System</b> page on the admin laptop: it often says what is wrong.</p>
+
+<h2>On the Chromebook</h2>
+<table>
+<tr><th>Problem</th><th>Cause</th><th>Solution</th></tr>
+<tr><td>The page does not open ("This site can't be reached")</td><td>Admin laptop off, asleep, or not on the same Wi-Fi; or its address changed.</td><td>Switch on the admin laptop. Check the address in <b>System</b> and update the bookmark. Give the laptop a fixed address (Installation guide, section 4).</td></tr>
+<tr><td>"Your connection is not private"</td><td>School certificate not installed on this Chromebook.</td><td>Chromebook setup guide, steps 2 to 5. Tick "Trust this certificate for identifying websites".</td></tr>
+<tr><td>"Screen recording needs the secure address"</td><td>The page was opened with <code>http://</code> instead of <code>https://…:4443</code>.</td><td>Use the bookmark with <code>https://</code>.</td></tr>
+<tr><td>Nothing happens after "Start recording"</td><td>The sharing window was closed, or screen capture is blocked by the Google Admin console.</td><td>Start again and choose <b>Entire screen</b> → Share. Managed Chromebooks: allow screen capture (Chromebook guide).</td></tr>
+<tr><td>No sound from videos played in class</td><td>"Share system audio" not turned on, or not available on this ChromeOS version.</td><td>Turn it on in the sharing window. Update ChromeOS. The teacher's voice (microphone) is always recorded.</td></tr>
+<tr><td>"Microphone not available"</td><td>Microphone permission refused.</td><td>Click the icon in the address bar → allow the microphone → reload.</td></tr>
+<tr><td>"Offline · N waiting"</td><td>Wi-Fi or server unreachable.</td><td>Nothing to do: pieces are kept on the Chromebook and sent automatically.</td></tr>
+<tr><td>"You were signed out"</td><td>The teacher was removed or disabled, or the code was reset during a recording.</td><td>Sign in again (with the new code if it was reset). Waiting pieces are then sent.</td></tr>
+<tr><td>"Too many wrong codes"</td><td>5 wrong codes in a row.</td><td>Wait the time shown. Lost code: the administrator creates a new one.</td></tr>
+<tr><td>The Chromebook is slow while recording</td><td>Entry-level Chromebook.</td><td>Settings → Recording → Quality: <b>Economy</b>. Close unused tabs.</td></tr>
+</table>
+
+<h2>On the admin laptop</h2>
+<table>
+<tr><th>Problem</th><th>Cause</th><th>Solution</th></tr>
+<tr><td>The shortcut opens "Waiting for the Taleem Lens server…"</td><td>The server is not running.</td><td>Restart the laptop. If it continues: run <code>INSTALL.bat</code> again (settings and recordings are kept), then look at <code>C:\TaleemLens\data\server-console.log</code>.</td></tr>
+<tr><td>System: "Recordings drive" in red</td><td>Drive unplugged, or almost full.</td><td>Plug the drive back (same letter). If full: delete old lessons, turn on automatic clean-up, or use a bigger drive (Settings → Storage).</td></tr>
+<tr><td>System: Backup problem</td><td>Backup drive unplugged or full.</td><td>Plug it back and click <b>Back up now</b>.</td></tr>
+<tr><td>Chromebooks cannot connect, the admin laptop can</td><td>Windows set the Wi-Fi as a <b>Public</b> network, or the firewall blocks ports 4000/4443.</td><td>Windows Settings → Network → Wi-Fi → your network → <b>Private</b>. Or run <code>INSTALL.bat</code> again and answer Y.</td></tr>
+<tr><td>Administrator password forgotten</td><td>—</td><td>Another administrator changes it in Settings → Administrators. If no administrator can sign in: on the admin laptop, double-click <code>C:\TaleemLens\RESET-ADMIN.bat</code>, type the username and a new password.</td></tr>
+<tr><td>A lesson is "Incomplete"</td><td>The recording was interrupted (Chromebook switched off).</td><td>Wait: the Chromebook sends the rest when it reconnects. After 2 hours the file is closed automatically with what was received.</td></tr>
+<tr><td>A lesson was deleted by mistake</td><td>—</td><td>Move it back from <code>EDUCATION_SERVER\trash\…</code> to the same path under <code>recordings</code>.</td></tr>
+</table>
+
+<h2>Information to send to your provider</h2>
+<ul>
+<li>A photo of the <b>System</b> page.</li>
+<li>The files <code>EDUCATION_SERVER\system_logs\server.log</code> and <code>client.log</code>.</li>
+<li>The file <code>C:\TaleemLens\data\server-console.log</code>.</li>
+</ul>
+<div class="danger"><p>Never send the <code>C:\TaleemLens\data\settings.json</code> file or the <code>certs</code> folder by e-mail: they contain the school's security keys.</p></div>
+<footer>Taleem Lens 1.0 · Troubleshooting</footer>
+</div></body></html>

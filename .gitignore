@@ -1,14 +1,19 @@
-# Dépendances et build (régénérés par npm install / npm run build)
+# dependencies and builds
 node_modules/
 dist/
+release/
 
-# Secrets : certificats et clés privées (générés automatiquement au 1er lancement)
+# local data: settings, accounts, certificates, recordings — never in git
+data/
 certs/
-
-# Données : enregistrements de cours, logs, sauvegardes
 EDUCATION_SERVER/
-*.log
+test-storage/
 
-# Outils locaux
+# logs and OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# local tools and secrets
 .claude/
 .env

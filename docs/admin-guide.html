@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Administrator guide · Taleem Lens</title><link rel="stylesheet" href="doc.css"></head>
+<body><div class="wrap">
+<header class="doc"><div class="logo"><i></i></div><div><b>Taleem Lens</b><small>Administrator guide</small></div></header>
+<button class="print-btn" onclick="print()">Print</button>
+<h1>Run Taleem Lens day to day</h1>
+<p class="sub">Open the <b>Taleem Lens</b> shortcut on the admin laptop desktop, then sign in with your administrator username and password.</p>
+
+<div class="toc"><b>Contents</b><ol>
+<li><a href="#dash">Dashboard: watch lessons</a></li><li><a href="#teachers">Teachers and codes</a></li><li><a href="#school">Subjects and classes</a></li>
+<li><a href="#rec">Recording settings and clean-up</a></li><li><a href="#storage">Storage and backup</a></li><li><a href="#admins">Administrators</a></li>
+<li><a href="#system">System page</a></li><li><a href="#daily">Good habits</a></li></ol></div>
+
+<h2 id="dash">1. Dashboard: watch lessons</h2>
+<ul>
+<li><b>Live now</b>: teachers recording at this moment.</li>
+<li><b>Storage</b>: space used and how many school days remain before the drive is full (type your number of teachers and hours per day).</li>
+<li><b>Recordings</b>: search by teacher, filter by subject, class or date. Click a line to watch the lesson. <b>Folders</b> shows the same files as on the drive.</li>
+<li><b>Hide</b> (eye icon): removes a lesson from the list without touching the file. "Show them" brings hidden lessons back.</li>
+<li><b>Delete</b> (bin icon): moves the lesson to <code>EDUCATION_SERVER\trash</code>. It can be put back from there until the trash is emptied (30 days by default).</li>
+</ul>
+<p>Lesson status: <b>Saved</b> (complete) · <b>Recording</b> (in progress) · <b>Incomplete</b> (interrupted; closed automatically after 2 hours, the recorded part is kept).</p>
+
+<h2 id="teachers">2. Teachers and codes</h2>
+<p><b>Settings → Teachers</b></p>
+<table>
+<tr><th>To…</th><th>Do this</th></tr>
+<tr><td>Add teachers</td><td><b>Add teachers</b> → type names (or paste a list) → each one gets a code → <b>Print code cards</b>.</td></tr>
+<tr><td>Replace a forgotten code</td><td><b>New code</b> next to the name. The old code stops working at once.</td></tr>
+<tr><td>Fix a name</td><td><b>Rename</b>. The folder (Teacher_001…) does not change, so their lessons stay together.</td></tr>
+<tr><td>Pause a teacher</td><td><b>Disable</b>: they disappear from the sign-in list. <b>Enable</b> to bring them back.</td></tr>
+<tr><td>Remove a teacher</td><td>Bin icon. Their recordings are kept.</td></tr>
+</table>
+<div class="note"><p>Codes are shown only once and are stored encrypted: nobody can read them later, not even an administrator. Print the cards when they are shown.</p></div>
+
+<h2 id="school">3. Subjects and classes</h2>
+<p><b>Settings → School, subjects &amp; classes</b>. Type a name and press <kbd>Enter</kbd>; click × to remove. Removing only hides it from the teachers' choices: existing recordings stay.</p>
+
+<h2 id="rec">4. Recording settings and clean-up</h2>
+<p><b>Settings → Recording</b></p>
+<ul>
+<li><b>New file every</b>: 30 minutes recommended. Shorter files are easier to watch; longer ones mean fewer files.</li>
+<li><b>Quality</b>: Standard (clear text on screen, about 480 MB per hour) or Economy (half the space).</li>
+<li><b>Keep lessons for</b>: "Forever", or an automatic delay (e.g. 1 year). Older lessons go to the trash, then the trash is emptied after the chosen delay.</li>
+</ul>
+
+<h2 id="storage">5. Storage and backup</h2>
+<p><b>Settings → Storage &amp; backup</b></p>
+<ul>
+<li><b>Recordings folder</b>: to use another drive (e.g. a bigger one). New lessons go to the new folder; move older ones with Windows Explorer if needed.</li>
+<li><b>Backup</b>: plug in a second drive, tick the box, choose the drive, <b>Save</b>. Every 15 minutes, new lessons are copied. <b>Back up now</b> runs it at once.</li>
+</ul>
+<div class="warn"><p>Keep the drives plugged in. If the recordings drive is unplugged, recordings cannot be saved and the System page shows an error.</p></div>
+
+<h2 id="admins">6. Administrators</h2>
+<p><b>Settings → Administrators</b>: add an administrator (name, username, password), change a password, remove an administrator. There is always at least one. <b>Forgotten password?</b> Another administrator changes it here. If no administrator can sign in, double-click <code>C:\TaleemLens\RESET-ADMIN.bat</code> on the admin laptop.</p>
+
+<h2 id="system">7. System page</h2>
+<ul>
+<li><b>Connect a Chromebook</b>: the addresses and the 3 steps (see the Chromebook setup guide).</li>
+<li><b>Health check</b>: server, free space, backup, network, last lesson. Everything should be green.</li>
+</ul>
+
+<h2 id="daily">8. Good habits</h2>
+<ul class="check">
+<li>Admin laptop on, plugged in (UPS), drives connected, during school hours.</li>
+<li>Once a week: look at the System page (all green, enough free space).</li>
+<li>Once a month: watch one random lesson to check sound and picture.</li>
+<li>Keep the administrator password somewhere safe, and have at least two administrators.</li>
+<li>Inform teachers and parents that lessons are recorded, and keep their written consent.</li>
+</ul>
+<footer>Taleem Lens 1.0 · Administrator guide</footer>
+</div></body></html>

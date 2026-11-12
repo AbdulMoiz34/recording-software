@@ -1,38 +1,57 @@
 # Taleem Lens
 
-Application web pour enregistrer les cours depuis les Chromebooks des enseignants
-et les envoyer vers un PC administrateur du réseau local de l'école.
+Classroom recording for schools. Teachers record their full screen and voice from Chrome (Chromebooks or laptops); every lesson is sent in small pieces to the school's admin laptop and filed as
 
-- **Enseignant** : choisit enseignant / matière / classe, partage son écran et le son depuis Chrome.
-  Des morceaux sont envoyés toutes les 5 secondes ; en cas de coupure, ils sont renvoyés automatiquement.
-- **Admin** : tableau de bord en direct, arborescence des leçons, lecteur vidéo, corbeille, estimation du stockage.
+```
+EDUCATION_SERVER/recordings/YEAR/Month/Teacher_NNN/Subject/Class/YYYY-MM-DD/lesson_NNN.webm
+```
 
-## Prérequis
+Everything runs on the school network, without internet. The school configures the product itself on first start (setup wizard): administrator account, storage drive, subjects, classes, teachers with 4-digit codes.
 
-- [Node.js](https://nodejs.org) 18 ou plus récent
-- Google Chrome
+## Run it locally
 
-## Installation et lancement
+Requires Node.js 20+ (developed with Node 24).
 
 ```bash
 npm install
-npm start        # construit l'interface puis lance le serveur
+npm start          # builds the web app, then serves on http://localhost:4000 (and https://<LAN-IP>:4443)
 ```
 
-- Sur le PC admin : http://localhost:4000
-- Sur les Chromebooks : l'adresse HTTPS affichée dans la console du serveur (port 4443).
-  Le certificat de l'école (`/ca.crt`) doit être installé une seule fois sur chaque Chromebook.
+The first start opens the setup wizard. Local settings go to `data/` (git-ignored). Test accounts: `tests/TEST-ACCOUNTS.md`.
 
-Sous Windows, `Lancer Taleem Lens.bat` démarre le serveur et ouvre l'application.
+During UI work: `npm run server` in one terminal and `npx vite` in another (Vite proxies `/api` and `/media` to port 4000).
 
-## Données et sécurité
+## Test and package
 
-Au premier lancement, le serveur crée automatiquement :
+```bash
+npm test           # end-to-end API tests on a throw-away server (accounts, codes, recording, backup, security)
+npm run package    # release/TaleemLens-<version>.zip — Node.js included, installer, guides
+```
 
-- `certs/` : autorité de certification locale et certificat serveur (**ne jamais publier ces clés**)
-- `EDUCATION_SERVER/` : enregistrements, logs, corbeille (**données sensibles, non versionnées**)
+Bump `version` in `package.json` before packaging a new release. Installing a newer ZIP keeps the school's settings and recordings.
 
-Ces deux dossiers sont exclus du dépôt via `.gitignore`.
-Variables d'environnement : `PORT` (4000), `HTTPS_PORT` (4443), `RECORDINGS_ROOT`.
+## Layout
 
-Voir `PRESENTATION.md` pour le script de démonstration.
+| Path | What |
+|------|------|
+| `server/index.js` | HTTP + HTTPS server, all API routes |
+| `server/settings.js` | `data/settings.json`, password/PIN hashing (scrypt), signed session cookies, brute-force lock |
+| `server/store.js` | recordings folder, segments (one file per N minutes), hide / trash |
+| `server/jobs.js` | backup copy to a second drive, automatic clean-up, closing interrupted files, settings copy to the drive |
+| `server/certs.js` | local certificate authority + server certificate for the LAN IP (Chrome needs HTTPS for screen capture) |
+| `server/reset-admin.js` | recovery tool used by `RESET-ADMIN.bat` |
+| `src/` | React app: `Setup` wizard, `Login` (admin password, teacher PIN pad), `Teacher` recorder, `Admin` dashboard, `Settings`, `System`, `uploader.js` (IndexedDB queue: nothing is lost on Wi-Fi/power cuts) |
+| `installer/` | `INSTALL.bat` / `install.ps1` (scheduled task as SYSTEM at startup, firewall 4000/4443, no sleep, shortcuts), uninstall, reset-admin |
+| `docs/` | client guides (English), served in the app under Help |
+| `delivery/` | delivery guide and acceptance checklist |
+| `tests/` | API test suite |
+
+## How recording works
+
+1. The teacher signs in with their code (`/api/teacher/login`, signed HttpOnly cookie).
+2. `getDisplayMedia` (entire screen) + microphone are mixed; `MediaRecorder` (VP8/Opus) emits a piece every 5 s.
+3. Each piece is stored in IndexedDB first, then posted in order (`/api/segments/:id/chunks/:seq`); the server appends it to `lesson_NNN.webm.part`. Duplicates are ignored, so resending is always safe.
+4. Every N minutes (admin setting, default 30) a new recorder starts before the old one stops: no gap. `finish` renames the file and writes `lesson_NNN.json` (metadata).
+5. If the tab is closed or the power goes out, the remaining pieces are sent the next time the page opens; files without news for 2 hours are closed automatically.
+
+Installer scripts change Windows settings (scheduled task, firewall, power): test them in Windows Sandbox, not on a development PC.

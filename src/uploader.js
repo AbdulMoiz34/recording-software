@@ -1,7 +1,31 @@
 // Sends recording pieces to the admin laptop one by one, in order.
-// If the network or the server is down (Wi-Fi drop, power cut), pieces stay
-// in the queue and are re-sent automatically when the connection comes back.
+// Every piece is first saved in the Chromebook's own storage (IndexedDB):
+// if the Wi-Fi drops, the power goes out or the tab is closed, nothing is lost.
+// Pieces still waiting are sent automatically the next time the page opens.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const DB = 'taleem-lens', STORE = 'queue';
+
+function openDb() {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(DB, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: 'key', autoIncrement: true });
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+}
+function tx(db, mode, fn) {
+  return new Promise((resolve) => {
+    if (!db) return resolve(null);
+    try {
+      const t = db.transaction(STORE, mode);
+      const req = fn(t.objectStore(STORE));
+      t.oncomplete = () => resolve(req?.result ?? null);
+      t.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+}
 
 export class Uploader {
   constructor(onChange) {
@@ -9,14 +33,48 @@ export class Uploader {
     this.busy = false;
     this.online = true;
     this.uploaded = 0;
+    this.authLost = false;
     this.onChange = onChange;
+    this.dbReady = openDb();
   }
-  push(op) { this.q.push(op); this.emit(); this.pump(); }
+
+  // Pieces left from an earlier session (tab closed, crash, power cut). Returns how many.
+  async restore() {
+    const db = await this.dbReady;
+    const rows = (await tx(db, 'readonly', (s) => s.getAll())) || [];
+    if (!rows.length) return 0;
+    rows.sort((a, b) => a.key - b.key);
+    // files that were never closed: close them after their last piece
+    const open = new Set();
+    for (const r of rows) {
+      if (r.type === 'finish') open.delete(r.segmentId); else open.add(r.segmentId);
+    }
+    this.q.push(...rows);
+    for (const segmentId of open) await this.push({ type: 'finish', segmentId, durationSec: null });
+    this.emit();
+    this.pump();
+    return rows.length;
+  }
+
+  async push(op) {
+    const db = await this.dbReady;
+    const { onDone, ...stored } = op;
+    op.key = await tx(db, 'readwrite', (s) => s.add(stored));
+    this.q.push(op);
+    this.emit();
+    this.pump();
+  }
+
   pendingBytes() { return this.q.reduce((a, o) => a + (o.blob?.size || 0), 0); }
   emit() {
-    this.onChange?.({ queued: this.q.length, pendingBytes: this.pendingBytes(), online: this.online, uploaded: this.uploaded });
+    this.onChange?.({ queued: this.q.length, pendingBytes: this.pendingBytes(), online: this.online, uploaded: this.uploaded, authLost: this.authLost });
   }
-  async idle() { while (this.q.length || this.busy) await sleep(200); }
+  async idle(maxMs = 20000) {
+    const end = Date.now() + maxMs;
+    while ((this.q.length || this.busy) && Date.now() < end) await sleep(200);
+    return this.q.length === 0;
+  }
+
   async pump() {
     if (this.busy) return;
     this.busy = true;
@@ -25,18 +83,22 @@ export class Uploader {
       try {
         await this.send(op);
         this.q.shift();
+        if (op.key != null) { const db = await this.dbReady; await tx(db, 'readwrite', (s) => s.delete(op.key)); }
         if (op.blob) this.uploaded += op.blob.size;
         this.online = true;
+        this.authLost = false;
         this.emit();
-      } catch {
+      } catch (e) {
         this.online = false;
+        this.authLost = e.status === 401;
         this.emit();
-        await sleep(2000);
+        await sleep(this.authLost ? 5000 : 2000);
       }
     }
     this.busy = false;
     this.emit();
   }
+
   async send(op) {
     let r;
     if (op.type === 'create') {
@@ -46,8 +108,8 @@ export class Uploader {
     } else {
       r = await fetch(`/api/segments/${op.segmentId}/finish`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ durationSec: op.durationSec }) });
     }
-    if (r.status === 404 && op.type !== 'create') return; // segment no longer exists: drop
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if ((r.status === 404 || r.status === 403) && op.type !== 'create') return; // already closed on the server: drop
+    if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
     op.onDone?.(await r.json());
   }
 }
