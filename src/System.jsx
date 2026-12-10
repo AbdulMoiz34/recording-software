@@ -59,7 +59,8 @@ export function ConnectDevice({ net }) {
       {!url ? <p className="muted">This laptop is not connected to a network. Connect it to the school Wi-Fi.</p> : (
         <ol className="steps">
           <li><span className="n">1</span><div><b>Download the school certificate</b><p>On the Chromebook, open this address in Chrome.</p><Row v={cert} /></div></li>
-          <li><span className="n">2</span><div><b>Install it</b><p>Chrome Settings → Privacy and security → Security → Manage certificates → <b>Authorities</b> → Import. Choose <b>taleem-lens-ca.crt</b> and tick <b>Trust this certificate for identifying websites</b>.</p></div></li>
+          <li><span className="n">2</span><div><b>Install it</b><p>Chrome Settings → Privacy and security → Security → Manage certificates → <b>Authorities</b> → Import. Choose <b>taleem-lens-ca.crt</b> and tick <b>Trust this certificate for identifying websites</b>.</p>
+            {net.caFingerprint && <p className="small">Before trusting it, open its details: the <b>SHA-256 fingerprint</b> must be exactly <code className="fp">{net.caFingerprint}</code>. If it is different, do not install it and tell the administrator.</p>}</div></li>
           <li><span className="n">3</span><div><b>Bookmark Taleem Lens</b><p>Open this address and bookmark it. Teachers use it every day.</p><Row v={url} /></div></li>
         </ol>
       )}

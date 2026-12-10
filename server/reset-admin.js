@@ -12,7 +12,7 @@ if (!password || String(password).length < 6) { console.log('The password needs 
 const u = String(username).trim().toLowerCase();
 S.update((s) => {
   const a = s.admins.find((x) => x.username === u);
-  if (a) a.hash = S.hash(password);
+  if (a) { a.hash = S.hash(password); S.endSessions(a); }
   else s.admins.push({ id: S.newId(), username: u, name: u, hash: S.hash(password), createdAt: new Date().toISOString() });
 });
 console.log(`Done: administrator "${u}" can sign in with the new password.`);

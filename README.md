@@ -26,7 +26,7 @@ During UI work: `npm run server` in one terminal and `npx vite` in another (Vite
 ## Test and package
 
 ```bash
-npm test           # end-to-end API tests on a throw-away server (accounts, codes, recording, backup, security)
+npm test           # API tests on a throw-away server + certificate/settings unit tests (also run by GitHub Actions on Linux and Windows)
 npm run package    # release/TaleemLens-<version>.zip — Node.js included, installer, guides
 ```
 

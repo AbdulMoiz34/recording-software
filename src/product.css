@@ -174,3 +174,4 @@
 .pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 4px 2px; }
 .pager span { margin-right: auto; }
 .library .card-head .btn.sm { margin-left: auto; margin-right: 8px; }
+code.fp { display: block; margin: 6px 0; word-break: break-all; font-size: 12px; }

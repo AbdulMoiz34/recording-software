@@ -29,7 +29,7 @@ say('Web app (vite build)');
 run('npx vite build');
 
 say('Program files');
-for (const f of ['server/index.js', 'server/quiet.js', 'server/db.js', 'server/settings.js', 'server/store.js', 'server/jobs.js', 'server/certs.js', 'server/reset-admin.js']) copy(f, 'app/' + f);
+for (const f of ['server/index.js', 'server/check-node.js', 'server/db.js', 'server/settings.js', 'server/store.js', 'server/jobs.js', 'server/certs.js', 'server/reset-admin.js']) copy(f, 'app/' + f);
 copy('dist', 'app/dist');
 copy('docs', 'app/docs');
 copy('package.json', 'app/package.json');

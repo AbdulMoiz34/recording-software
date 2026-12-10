@@ -1,13 +1,14 @@
 // Taleem Lens — classroom recording server.
 // Runs on the school's admin laptop. Teachers' Chromebooks send their lesson
 // recordings here; they are filed in EDUCATION_SERVER on the chosen drive.
-import './quiet.js'; // first: Node version check
+import './check-node.js'; // first: Node.js version check
 import express from 'express';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import https from 'node:https';
+import crypto from 'node:crypto';
 import { ensureCerts } from './certs.js';
 import * as S from './settings.js';
 import * as st from './store.js';
@@ -22,16 +23,23 @@ st.useStorage(S.get().storagePath);
 
 const app = express();
 app.disable('x-powered-by');
-// Express 4 does not catch errors thrown by async routes: the request would hang forever and the
-// Chromebook's upload queue with it. Every route below goes through this wrapper.
-const wrapAsync = (fn) => (typeof fn !== 'function' || fn.length === 4 ? fn : (req, res, next) => {
-  try { const r = fn(req, res, next); if (r && typeof r.catch === 'function') r.catch(next); } catch (e) { next(e); }
-});
-for (const m of ['get', 'post', 'put', 'delete', 'use']) {
-  const orig = app[m].bind(app);
-  app[m] = (...args) => (m === 'get' && args.length === 1 ? orig(...args) : orig(...args.map(wrapAsync)));
-}
+// Express 5 passes errors of async routes to the error handler below (no request is left hanging).
 app.use(express.json({ limit: '1mb' }));
+
+const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  // Plain HTTP (port 4000) is for this laptop only. From the network it only serves the school
+  // certificate and the guides (needed before HTTPS works); everything else moves to HTTPS,
+  // so no code or password ever crosses the Wi-Fi unencrypted.
+  if (req.secure || isLocal(req)) return next();
+  if (req.method === 'GET' && (req.path === '/ca.crt' || req.path.startsWith('/docs/'))) return next();
+  const host = String(req.headers.host || '').replace(/:\d+$/, '');
+  if (!tls || !/^[A-Za-z0-9.\-]+$/.test(host)) return res.status(403).type('text').send('Use the secure address shown on the admin laptop (System page).');
+  res.redirect(308, `https://${host}:${HTTPS_PORT}${req.originalUrl}`);
+});
 
 const cfg = () => S.get();
 const ip = (req) => req.socket.remoteAddress || '?';
@@ -63,8 +71,9 @@ function needStorage(_req, res, next) {
   return err(res, 503, 'The recordings drive is not connected to the admin laptop. Your recording is kept on this device.');
 }
 // Before the first setup, the setup wizard may use these routes; afterwards only admins
+// The setup runs on the admin laptop itself: nobody on the network can take a new install over.
 function setupOrAdmin(req, res, next) {
-  if (!cfg().configured) return next();
+  if (!cfg().configured) return isLocal(req) ? next() : err(res, 403, 'Run the setup on the admin laptop itself.');
   return needAdmin(req, res, next);
 }
 
@@ -73,10 +82,16 @@ function setupOrAdmin(req, res, next) {
 // =====================================================================
 app.get('/api/status', (_req, res) => res.json({ configured: cfg().configured, schoolName: cfg().school.name, version: VERSION }));
 
+// Diagnostics from the pages. Anyone on the network can send them: limited to 60 lines a minute
+// per device, one line each (no forged log lines), and the log file is rotated (store.js).
+const logBudget = new Map();
 app.post('/api/client-log', (req, res) => {
+  const now = Date.now(), b = logBudget.get(ip(req));
+  if (b && now - b.since < 60_000 && b.n >= 60) return res.status(429).json({ ok: false });
+  if (!b || now - b.since >= 60_000) { if (logBudget.size > 1000) logBudget.clear(); logBudget.set(ip(req), { since: now, n: 1 }); } else b.n++;
   const { level = 'info', msg = '', ua = '' } = req.body || {};
-  const line = `[${new Date().toISOString()}] ${String(level).toUpperCase()} ${String(msg).slice(0, 2000)}${level === 'error' ? ' | ' + String(ua).slice(0, 200) : ''}\n`;
-  fs.appendFile(path.join(st.P.logs, 'client.log'), line, () => {});
+  const flat = (v, n) => String(v).replace(/[\r\n]+/g, ' ').slice(0, n);
+  st.appendLog('client.log', `${flat(level, 10).toUpperCase()} ${ip(req)} ${flat(msg, 2000)}${level === 'error' ? ' | ' + flat(ua, 200) : ''}`);
   res.json({ ok: true });
 });
 
@@ -98,6 +113,7 @@ app.post('/api/check-folder', setupOrAdmin, async (req, res) => res.json(await s
 
 app.post('/api/setup', async (req, res) => {
   if (cfg().configured) return err(res, 409, 'Taleem Lens is already set up.');
+  if (!isLocal(req)) return err(res, 403, 'Run the setup on the admin laptop itself.');
   const b = req.body || {};
   const schoolName = String(b.schoolName || '').trim();
   const admin = b.admin || {};
@@ -156,12 +172,15 @@ app.post('/api/admin/logout', (_req, res) => { S.clearSession(res, 'admin'); res
 app.get('/api/admin/me', needAdmin, (req, res) => res.json({ id: req.admin.id, username: req.admin.username, name: req.admin.name }));
 
 app.post('/api/teacher/login', (req, res) => {
-  const key = 'teacher:' + ip(req) + ':' + req.body?.teacherId;
-  const wait = S.blocked(key);
+  // Two limits: 5 wrong codes from one device, and 20 for one teacher from all devices together
+  // (a 4-digit code must not be guessable by moving between Chromebooks).
+  const id = String(req.body?.teacherId || '').slice(0, 40);
+  const key = 'teacher:' + ip(req) + ':' + id, all = 'teacher-all:' + id;
+  const wait = Math.max(S.blocked(key), S.blocked(all));
   if (wait) return err(res, 429, `Too many wrong codes. Try again in ${wait} seconds.`);
-  const t = cfg().teachers.find((x) => x.id === req.body?.teacherId && x.active);
-  if (!t || !S.verify(String(req.body?.pin || ''), t.pin)) { S.failed(key); return err(res, 401, 'Wrong code. Ask the administrator if you forgot it.'); }
-  S.succeeded(key);
+  const t = cfg().teachers.find((x) => x.id === id && x.active);
+  if (!t || !S.verify(String(req.body?.pin || ''), t.pin)) { S.failed(key); S.failed(all, 20); return err(res, 401, 'Wrong code. Ask the administrator if you forgot it.'); }
+  S.succeeded(key); S.succeeded(all);
   S.setSession(req, res, 'teacher', t.id);
   res.json({ ok: true, teacher: { id: t.id, name: t.name, uploadToken: S.uploadToken(t.id) } });
 });
@@ -176,8 +195,12 @@ app.post('/api/segments', needUploader, needStorage, async (req, res) => {
   if (!segmentId || !subject || !className) return err(res, 400, 'missing fields');
   const known = st.findLesson(String(segmentId));
   if (known) return res.json({ segmentId, path: 'recordings/' + known.relPath, nextSeq: known.nextSeq });
-  // The Chromebook's start time files the lesson (it may be sent hours later); refuse nonsense
-  const when = Number.isFinite(Number(startedAt)) ? Number(startedAt) : Date.parse(startedAt);
+  // The Chromebook's start time files the lesson (it may be sent hours later). Its clock may be
+  // wrong: each request carries it (X-Client-Time), and the difference with this laptop's clock
+  // corrects the start time. Under 2 minutes is ignored (network delay).
+  const sentAt = Number(req.headers['x-client-time']);
+  const skew = Number.isFinite(sentAt) && Math.abs(Date.now() - sentAt) > 120_000 && Math.abs(Date.now() - sentAt) < 365 * 86400e3 ? Date.now() - sentAt : 0;
+  const when = (Number.isFinite(Number(startedAt)) ? Number(startedAt) : Date.parse(startedAt)) + skew;
   const plausible = Number.isFinite(when) && when > Date.now() - 30 * 86400e3 && when < Date.now() + 10 * 60e3;
   const l = await st.createLesson({ id: String(segmentId), sessionId, teacher: req.teacher, subject: String(subject), className: String(className), when: new Date(plausible ? when : Date.now()) });
   res.json({ segmentId, path: 'recordings/' + l.relPath, nextSeq: 0 });
@@ -335,7 +358,7 @@ app.put('/api/teachers/:id', needAdmin, (req, res) => {
   if (!t) return err(res, 404, 'not found');
   S.update(() => {
     if (req.body?.name != null && String(req.body.name).trim()) t.name = String(req.body.name).trim();
-    if (req.body?.active != null) t.active = !!req.body.active;
+    if (req.body?.active != null) { if (t.active && !req.body.active) S.endSessions(t); t.active = !!req.body.active; }
   });
   res.json({ ok: true });
 });
@@ -343,7 +366,7 @@ app.post('/api/teachers/:id/reset-pin', needAdmin, (req, res) => {
   const t = cfg().teachers.find((x) => x.id === req.params.id);
   if (!t) return err(res, 404, 'not found');
   const pin = S.newPin();
-  S.update(() => { t.pin = S.hash(pin); });
+  S.update(() => { t.pin = S.hash(pin); S.endSessions(t); }); // the old code's sessions end
   st.log(`TEACHER code reset: ${t.name} (${t.id}) by ${req.admin.username}`);
   res.json({ id: t.id, name: t.name, pin });
 });
@@ -370,7 +393,8 @@ app.put('/api/admins/:id/password', needAdmin, (req, res) => {
   const a = cfg().admins.find((x) => x.id === req.params.id);
   if (!a) return err(res, 404, 'not found');
   if (String(req.body?.password || '').length < 6) return err(res, 400, 'The password needs at least 6 characters.');
-  S.update(() => { a.hash = S.hash(req.body.password); });
+  S.update(() => { a.hash = S.hash(req.body.password); S.endSessions(a); }); // signed out everywhere
+  if (a.id === req.admin.id) S.setSession(req, res, 'admin', a.id); // …except here
   st.log(`ADMIN password changed: ${a.username} by ${req.admin.username}`);
   res.json({ ok: true });
 });
@@ -402,8 +426,11 @@ app.get('/ca.crt', (_req, res) => {
   res.sendFile(tls.caPath);
 });
 
+// The certificate is downloaded over plain HTTP: its fingerprint, shown on the System page and in
+// the Chromebook's certificate details, proves it is the school's.
+const caFingerprint = () => { try { return new crypto.X509Certificate(fs.readFileSync(tls.caPath)).fingerprint256; } catch { return null; } };
 const network = () => ({
-  httpPort: PORT, httpsPort: tls ? HTTPS_PORT : null,
+  httpPort: PORT, httpsPort: tls ? HTTPS_PORT : null, caFingerprint: tls ? caFingerprint() : null,
   urls: tls ? IPS.map((x) => `https://${x}:${HTTPS_PORT}`) : [],
   certUrls: IPS.map((x) => `http://${x}:${PORT}/ca.crt`),
 });
@@ -430,7 +457,7 @@ app.get('/api/system', needAdmin, async (_req, res) => {
 const DIST = path.join(S.APP_ROOT, 'dist');
 app.use('/docs', express.static(path.join(S.APP_ROOT, 'docs')));
 app.use(express.static(DIST, { setHeaders: (res, p) => { if (p.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); } }));
-app.get('*', (_req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(DIST, 'index.html')); });
+app.get('/{*any}', (_req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(DIST, 'index.html')); });
 
 // Unexpected errors: log them, never crash the server
 const DRIVE_ERRORS = new Set(['ENOENT', 'EIO', 'EACCES', 'EPERM', 'EBUSY', 'ENODEV', 'ENXIO', 'EROFS', 'UNKNOWN']);
@@ -449,10 +476,13 @@ app.use((e, req, res, _next) => {
   st.log(`ERROR ${e.stack || e}`);
   err(res, 500, 'Server error: ' + e.message);
 });
-process.on('uncaughtException', (e) => st.log(`UNCAUGHT ${e.stack || e}`));
+// An unexpected crash: log it and stop. Windows starts the server again within seconds
+// (run-server.cmd), in a clean state; every confirmed piece is already on the disk.
+process.on('uncaughtException', (e) => { st.log(`UNCAUGHT ${e.stack || e}`); process.exit(1); });
 process.on('unhandledRejection', (e) => st.log(`UNHANDLED ${e?.stack || e}`));
 
-const httpServer = app.listen(PORT, '0.0.0.0', () => {
+const httpServer = app.listen(PORT, '0.0.0.0', (e) => {
+  if (e) return; // reported by the 'error' handler below
   st.log(`Taleem Lens ${VERSION} ready${cfg().configured ? ` for "${cfg().school.name}"` : ' — open http://localhost:' + PORT + ' to set it up'}`);
   st.log(`  Storage folder : ${st.P.root}`);
   st.log(`  On this laptop : http://localhost:${PORT}`);

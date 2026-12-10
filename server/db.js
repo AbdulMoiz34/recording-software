@@ -3,7 +3,7 @@
 // Lost or damaged → rebuilt from the files (store.js: syncIndex). Only this server opens it.
 import fs from 'node:fs';
 
-const { DatabaseSync } = await import('node:sqlite'); // after quiet.js: version check first
+const { DatabaseSync } = await import('node:sqlite'); // dynamic: check-node.js runs first
 
 let db = null;
 let q = null; // prepared statements of the open database
@@ -96,7 +96,6 @@ export function close() {
   try { db?.close(); } catch { /* already gone with the drive */ }
   db = null; q = null;
 }
-export const isOpen = () => !!db;
 
 function prepare() {
   q = {

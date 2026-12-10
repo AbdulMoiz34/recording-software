@@ -231,6 +231,7 @@ export default function Teacher({ teacher, onSignOut, onStatus }) {
       {error && <div className="alert error"><Icon name="x" />{error}</div>}
       {warn && <div className="alert warn"><Icon name="mic" />{warn}</div>}
       {net.authLost && <div className="alert warn"><Icon name="shield" />You were signed out. {net.queued} piece(s) are kept safely on this device: sign in again to send them.</div>}
+      {net.storageError && <div className="alert warn"><Icon name="drive" />This Chromebook cannot keep recording pieces (its storage is full or blocked). Pieces are sent straight away, but if the Wi-Fi drops part of the lesson can be lost. Free some space on this Chromebook.</div>}
       {!net.authLost && !net.online && net.lastError && net.queued > 0 && <div className="alert warn"><Icon name="wifiOff" />Not sent yet ({net.lastError}). {net.queued} piece(s) are kept safely on this device and will be sent automatically.</div>}
       {restored > 0 && !busy && (net.queued > 0
         ? <div className="alert info"><Icon name="wifi" />Sending {net.queued} piece(s) of an earlier lesson that was interrupted…</div>

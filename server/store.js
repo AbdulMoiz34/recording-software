@@ -26,10 +26,22 @@ export function paths(root = S.get().storagePath) {
   };
 }
 
-export function log(msg) {
+// Logs on the drive (system_logs). Each file is kept under 10 MB: the older half goes to <name>.1.
+const logSizes = new Map();
+export function appendLog(name, msg) {
+  if (!P) return;
+  const file = path.join(P.logs, name);
   const line = `[${new Date().toISOString()}] ${msg}\n`;
-  process.stdout.write(line);
-  if (P) fs.appendFile(path.join(P.logs, 'server.log'), line, () => {});
+  try {
+    let size = logSizes.get(file) ?? (fs.existsSync(file) ? fs.statSync(file).size : 0);
+    if (size > 10e6) { fs.renameSync(file, file + '.1'); size = 0; }
+    fs.appendFileSync(file, line);
+    logSizes.set(file, size + Buffer.byteLength(line));
+  } catch { logSizes.delete(file); /* drive missing: the console log still has it */ }
+}
+export function log(msg) {
+  process.stdout.write(`[${new Date().toISOString()}] ${msg}\n`);
+  appendLog('server.log', msg);
 }
 
 // ---- writes that survive a power cut ----

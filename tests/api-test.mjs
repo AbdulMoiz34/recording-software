@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import https from 'node:https';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'taleem-test-'));
@@ -61,6 +62,20 @@ function client() {
   };
 }
 
+// This machine's address on the network (requests from it are "from the network", not local)
+const LAN = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal)?.address;
+function viaHttps(method, url, body) {
+  return new Promise((resolve) => {
+    const ca = fs.readFileSync(path.join(TMP, 'data', 'certs', 'ca.crt'));
+    const rq = https.request(`https://${LAN}:${PORT + 400}${url}`, { method, ca, headers: body ? { 'Content-Type': 'application/json' } : {},
+      // chain checked with the school CA; the name is not (a test machine's address may be outside the certificate)
+      checkServerIdentity: () => undefined }, (res) => {
+      let d = ''; res.on('data', (c) => { d += c; }); res.on('end', () => { let j = null; try { j = JSON.parse(d); } catch {} resolve({ status: res.statusCode, data: j }); });
+    });
+    rq.on('error', (e) => resolve({ status: 'error ' + e.message }));
+    rq.end(body ? JSON.stringify(body) : undefined);
+  });
+}
 async function waitUp() {
   for (let i = 0; i < 50; i++) {
     try { await fetch(B + '/api/status'); return; } catch { await new Promise((r) => setTimeout(r, 200)); }
@@ -76,6 +91,14 @@ try {
   console.log('Setup');
   let r = await stranger('GET', '/api/status');
   ok(r.data.configured === false, 'not configured at first start');
+  ok(r.status === 200 && (await fetch(B + '/api/status')).headers.get('x-frame-options') === 'DENY', 'security headers sent');
+  if (LAN) {
+    const h = await fetch(`http://${LAN}:${PORT}/api/status`, { redirect: 'manual' });
+    ok(h.status === 308 && h.headers.get('location') === `https://${LAN}:${PORT + 400}/api/status`, 'plain HTTP from the network is sent to HTTPS');
+    ok((await fetch(`http://${LAN}:${PORT}/ca.crt`)).status === 200, 'certificate still downloadable over HTTP from the network');
+    r = await viaHttps('POST', '/api/setup', { schoolName: 'Hijack', admin: { username: 'evil', password: 'evilevil' }, storagePath: path.join(TMP, 'EVIL'), subjects: ['x'], classes: ['y'] });
+    ok(r.status === 403, 'setup refused from the network (only on the admin laptop)');
+  } else console.log('  (no private network address on this machine: network-access tests skipped)');
   r = await stranger('POST', '/api/check-folder', { path: STORE });
   ok(r.data.ok === true, 'storage folder check works before setup');
   r = await admin('POST', '/api/setup', { schoolName: 'Test School', admin: { name: 'Isaac', username: 'Admin', password: 'short' }, storagePath: STORE, subjects: ['Mathematics'], classes: ['Class 6A'], teachers: [] });
@@ -172,7 +195,7 @@ try {
   ok(r.data?.orphaned === true && fs.existsSync(path.join(STORE, 'system_logs', 'orphan_pieces', 'never-created', '000000.piece')), 'unknown lesson: piece kept in orphan_pieces');
   // 6. shared Chromebook: Teacher B signed in, Teacher A's waiting pieces still go to Teacher A
   const deviceB = client();
-  await deviceB('POST', '/api/teacher/login', { teacherId: pins[1].id, pin: pins[1].pin });
+  const tokenB = (await deviceB('POST', '/api/teacher/login', { teacherId: pins[1].id, pin: pins[1].pin })).data.teacher.uploadToken;
   r = await deviceB('POST', '/api/segments', { segmentId: 'shared', subject: 'Mathematics', className: 'Class 6A', startedAt: Date.now() }, null, up(tokenA));
   ok(r.status === 200 && r.data.path.includes('/Teacher_001/'), 'shared Chromebook: A\'s lesson filed under A, not B');
   r = await deviceB('POST', '/api/segments/shared/chunks/0', null, chunk, up(tokenA));
@@ -194,9 +217,22 @@ try {
   ok(r.status === 200 && fs.statSync(powerPart).size === 100_000, 'after a power cut the lesson continues');
   r = await teacher('POST', '/api/segments/late/chunks/2', null, chunk);
   ok(r.status === 200 && !r.data.orphaned, 'closed lessons are remembered after a restart');
+  // client log: one line per message, limited per device
+  await stranger('POST', '/api/client-log', { level: 'info', msg: 'hello\n[2026-01-01T00:00:00.000Z] ADMIN sign-in: forged' });
+  const clog = fs.readFileSync(path.join(STORE, 'system_logs', 'client.log'), 'utf8');
+  ok(!clog.split('\n').some((l) => l.startsWith('[2026-01-01')), 'client log: no forged lines');
+  let last;
+  for (let i = 0; i < 62; i++) last = await stranger('POST', '/api/client-log', { msg: 'x' });
+  ok(last.status === 429, 'client log: limited to 60 lines a minute per device');
+  // a Chromebook whose clock is 5 hours slow: the lesson is filed at the real time
+  const slow = Date.now() - 5 * 3600e3;
+  r = await teacher('POST', '/api/segments', { segmentId: 'skew', subject: 'Mathematics', className: 'Class 6A', startedAt: slow - 10 * 60e3 }, null, { 'X-Client-Time': String(slow) });
+  const skewMeta = JSON.parse(fs.readFileSync(lessonFile(r.data.path).replace(/\.webm$/, '.json'), 'utf8'));
+  ok(Math.abs(Date.parse(skewMeta.startedAt) - (Date.now() - 10 * 60e3)) < 60e3, 'wrong Chromebook clock corrected (start time and folder)');
   // 8. the laptop starts while the drive is unplugged: the server still starts, then picks the drive up
+  srv.kill('SIGKILL'); await new Promise((res) => srv.once('exit', res));
   fs.renameSync(STORE, STORE + '-unplugged');
-  await powerCut();
+  startServer(); await waitUp();
   r = await teacher('POST', '/api/segments/power/chunks/2', null, chunk);
   ok(r.status === 503, 'started without the drive: server up, pieces wait (503)');
   fs.renameSync(STORE + '-unplugged', STORE);
@@ -211,6 +247,13 @@ try {
   const newPin = r.data.pin;
   r = await client()('POST', '/api/teacher/login', { teacherId: pins[1].id, pin: pins[1].pin });
   ok(r.status === 401 || pins[1].pin === newPin, 'old code stops working after reset');
+  r = await deviceB('GET', '/api/teacher/me');
+  ok(r.status === 401, 'code reset signs the teacher out on every device');
+  r = await client()('POST', '/api/segments', { segmentId: 'after-reset', subject: 'Mathematics', className: 'Class 6A' }, null, up(tokenB));
+  ok(r.status === 401, 'upload token from before the reset refused');
+  await deviceB('POST', '/api/teacher/login', { teacherId: pins[1].id, pin: newPin });
+  r = await deviceB('POST', '/api/segments', { segmentId: 'after-reset', subject: 'Mathematics', className: 'Class 6A', startedAt: Date.now() }, null, up(tokenB));
+  ok(r.status === 200 && r.data.path.includes('/Teacher_002/'), 'waiting pieces go again once that teacher signs in with the new code');
   r = await admin('PUT', `/api/teachers/${pins[1].id}`, { active: false });
   r = await stranger('GET', '/api/public');
   ok(!r.data.teachers.some((t) => t.id === pins[1].id), 'disabled teacher hidden from sign-in');
@@ -219,6 +262,14 @@ try {
   const deputy = client();
   r = await deputy('POST', '/api/admin/login', { username: 'Deputy', password: 'deputy123' });
   ok(r.status === 200, 'second administrator can sign in');
+  const deputyId = (await admin('GET', '/api/settings')).data.admins.find((a) => a.username === 'deputy').id;
+  const adminId = (await admin('GET', '/api/admin/me')).data.id;
+  await admin('PUT', `/api/admins/${deputyId}/password`, { password: 'deputy456' });
+  r = await deputy('GET', '/api/admin/me');
+  ok(r.status === 401, 'password change signs that administrator out');
+  await admin('PUT', `/api/admins/${adminId}/password`, { password: 'secret12' });
+  r = await admin('GET', '/api/admin/me');
+  ok(r.status === 200, 'changing your own password keeps you signed in here');
   r = await admin('PUT', '/api/settings/general', { subjects: ['Mathematics', 'Urdu'], classes: ['Class 6A', 'Class 7B'], recording: { segmentMinutes: 15, quality: 'economy' }, retention: { days: 90, trashDays: 30 } });
   ok(r.data.recording.segmentMinutes === 15 && r.data.subjects.includes('Urdu'), 'general settings saved');
   r = await admin('PUT', '/api/settings/backup', { enabled: true, path: BACKUP });
@@ -305,6 +356,19 @@ try {
 
   r = await admin('POST', '/api/recordings/delete', { path: rec.path });
   ok(r.status === 200 && fs.existsSync(path.join(STORE, 'trash')), 'delete moves to trash');
+
+  console.log('Damaged settings');
+  const SETTINGS = path.join(TMP, 'data', 'settings.json');
+  srv.kill('SIGKILL'); await new Promise((res) => srv.once('exit', res));
+  fs.writeFileSync(SETTINGS, '{ damaged');
+  startServer(); await waitUp();
+  r = await stranger('GET', '/api/status');
+  ok(r.data.configured === true, 'damaged settings.json: previous version used, setup wizard NOT reopened');
+  srv.kill('SIGKILL'); await new Promise((res) => srv.once('exit', res));
+  fs.writeFileSync(SETTINGS, '{ damaged'); fs.writeFileSync(SETTINGS + '.bak', '{ damaged too');
+  startServer();
+  const code = await new Promise((res) => srv.once('exit', res));
+  ok(code === 1 && /damaged/.test(out), 'both damaged: the server refuses to start (never an open setup)');
 } catch (e) {
   fail++;
   console.log('CRASH', e);
