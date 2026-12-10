@@ -15,7 +15,7 @@
 <li><b>Download the certificate</b>In Chrome, open <code>http://192.168.1.20:4000/ca.crt</code> (address from the System page). The file <code>taleem-lens-ca.crt</code> goes to <b>Downloads</b>.</li>
 <li><b>Open the certificate settings</b>In Chrome's address bar type <code>chrome://settings/certificates</code> and press <kbd>Enter</kbd>.<br>
 (Or: Chrome menu ⋮ → Settings → Privacy and security → Security → Manage certificates.)</li>
-<li><b>Import into "Authorities"</b>Click the <b>Authorities</b> tab → <b>Import</b> → choose <code>taleem-lens-ca.crt</code> in Downloads.<br>
+<li><b>Import into "Authorities"</b>Click the <b>Authorities</b> tab → <b>Import</b> → choose <code>taleem-lens-ca.crt</code> in Downloads. Before trusting it, check that its <b>SHA-256 fingerprint</b> is the one shown on the admin laptop in <b>System → Connect a Chromebook</b>; if it differs, stop and tell the administrator.<br>
 On newer Chrome versions: <b>Local certificates</b> → <b>Custom</b> → <b>Installed by you</b> → <b>Import</b>.</li>
 <li><b>Tick "Trust this certificate for identifying websites"</b>Then <b>OK</b>. The certificate "Taleem Lens School CA" appears in the list.</li>
 <li><b>Open Taleem Lens and bookmark it</b>Open <code>https://192.168.1.20:4443</code>. The page must open <b>without a security warning</b>. Press <kbd>Ctrl</kbd>+<kbd>D</kbd> to bookmark it, and name it "Taleem Lens".</li>

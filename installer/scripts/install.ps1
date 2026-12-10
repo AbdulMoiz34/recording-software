@@ -48,6 +48,16 @@ try {
   }
   Ok 'Done'
 
+  # 2b. Only administrators may change the program (it runs as SYSTEM), and only they may read
+  #     data\ (settings, keys). By default a folder under C:\ lets every user modify it.
+  #     SIDs, not names: they are the same in every Windows language.
+  Step 'Protecting the program folder'
+  icacls $Dest /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /T /C /Q | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Could not set the permissions of $Dest (icacls code $LASTEXITCODE)" }
+  icacls "$Dest\data" /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C /Q | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Could not set the permissions of $Dest\data (icacls code $LASTEXITCODE)" }
+  Ok 'Done'
+
   # 3. Start automatically with Windows, even on battery, even before anyone signs in
   Step 'Starting the server automatically with Windows'
   $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$Dest\scripts\run-server.cmd`"" -WorkingDirectory $Dest

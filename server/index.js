@@ -1,12 +1,14 @@
 // Taleem Lens — classroom recording server.
 // Runs on the school's admin laptop. Teachers' Chromebooks send their lesson
 // recordings here; they are filed in EDUCATION_SERVER on the chosen drive.
+import './check-node.js'; // first: Node.js version check
 import express from 'express';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import https from 'node:https';
+import crypto from 'node:crypto';
 import { ensureCerts } from './certs.js';
 import * as S from './settings.js';
 import * as st from './store.js';
@@ -21,16 +23,23 @@ st.useStorage(S.get().storagePath);
 
 const app = express();
 app.disable('x-powered-by');
-// Express 4 does not catch errors thrown by async routes: the request would hang forever and the
-// Chromebook's upload queue with it. Every route below goes through this wrapper.
-const wrapAsync = (fn) => (typeof fn !== 'function' || fn.length === 4 ? fn : (req, res, next) => {
-  try { const r = fn(req, res, next); if (r && typeof r.catch === 'function') r.catch(next); } catch (e) { next(e); }
-});
-for (const m of ['get', 'post', 'put', 'delete', 'use']) {
-  const orig = app[m].bind(app);
-  app[m] = (...args) => (m === 'get' && args.length === 1 ? orig(...args) : orig(...args.map(wrapAsync)));
-}
+// Express 5 passes errors of async routes to the error handler below (no request is left hanging).
 app.use(express.json({ limit: '1mb' }));
+
+const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  // Plain HTTP (port 4000) is for this laptop only. From the network it only serves the school
+  // certificate and the guides (needed before HTTPS works); everything else moves to HTTPS,
+  // so no code or password ever crosses the Wi-Fi unencrypted.
+  if (req.secure || isLocal(req)) return next();
+  if (req.method === 'GET' && (req.path === '/ca.crt' || req.path.startsWith('/docs/'))) return next();
+  const host = String(req.headers.host || '').replace(/:\d+$/, '');
+  if (!tls || !/^[A-Za-z0-9.\-]+$/.test(host)) return res.status(403).type('text').send('Use the secure address shown on the admin laptop (System page).');
+  res.redirect(308, `https://${host}:${HTTPS_PORT}${req.originalUrl}`);
+});
 
 const cfg = () => S.get();
 const ip = (req) => req.socket.remoteAddress || '?';
@@ -62,8 +71,9 @@ function needStorage(_req, res, next) {
   return err(res, 503, 'The recordings drive is not connected to the admin laptop. Your recording is kept on this device.');
 }
 // Before the first setup, the setup wizard may use these routes; afterwards only admins
+// The setup runs on the admin laptop itself: nobody on the network can take a new install over.
 function setupOrAdmin(req, res, next) {
-  if (!cfg().configured) return next();
+  if (!cfg().configured) return isLocal(req) ? next() : err(res, 403, 'Run the setup on the admin laptop itself.');
   return needAdmin(req, res, next);
 }
 
@@ -72,10 +82,16 @@ function setupOrAdmin(req, res, next) {
 // =====================================================================
 app.get('/api/status', (_req, res) => res.json({ configured: cfg().configured, schoolName: cfg().school.name, version: VERSION }));
 
+// Diagnostics from the pages. Anyone on the network can send them: limited to 60 lines a minute
+// per device, one line each (no forged log lines), and the log file is rotated (store.js).
+const logBudget = new Map();
 app.post('/api/client-log', (req, res) => {
+  const now = Date.now(), b = logBudget.get(ip(req));
+  if (b && now - b.since < 60_000 && b.n >= 60) return res.status(429).json({ ok: false });
+  if (!b || now - b.since >= 60_000) { if (logBudget.size > 1000) logBudget.clear(); logBudget.set(ip(req), { since: now, n: 1 }); } else b.n++;
   const { level = 'info', msg = '', ua = '' } = req.body || {};
-  const line = `[${new Date().toISOString()}] ${String(level).toUpperCase()} ${String(msg).slice(0, 2000)}${level === 'error' ? ' | ' + String(ua).slice(0, 200) : ''}\n`;
-  fs.appendFile(path.join(st.P.logs, 'client.log'), line, () => {});
+  const flat = (v, n) => String(v).replace(/[\r\n]+/g, ' ').slice(0, n);
+  st.appendLog('client.log', `${flat(level, 10).toUpperCase()} ${ip(req)} ${flat(msg, 2000)}${level === 'error' ? ' | ' + flat(ua, 200) : ''}`);
   res.json({ ok: true });
 });
 
@@ -97,6 +113,7 @@ app.post('/api/check-folder', setupOrAdmin, async (req, res) => res.json(await s
 
 app.post('/api/setup', async (req, res) => {
   if (cfg().configured) return err(res, 409, 'Taleem Lens is already set up.');
+  if (!isLocal(req)) return err(res, 403, 'Run the setup on the admin laptop itself.');
   const b = req.body || {};
   const schoolName = String(b.schoolName || '').trim();
   const admin = b.admin || {};
@@ -155,12 +172,15 @@ app.post('/api/admin/logout', (_req, res) => { S.clearSession(res, 'admin'); res
 app.get('/api/admin/me', needAdmin, (req, res) => res.json({ id: req.admin.id, username: req.admin.username, name: req.admin.name }));
 
 app.post('/api/teacher/login', (req, res) => {
-  const key = 'teacher:' + ip(req) + ':' + req.body?.teacherId;
-  const wait = S.blocked(key);
+  // Two limits: 5 wrong codes from one device, and 20 for one teacher from all devices together
+  // (a 4-digit code must not be guessable by moving between Chromebooks).
+  const id = String(req.body?.teacherId || '').slice(0, 40);
+  const key = 'teacher:' + ip(req) + ':' + id, all = 'teacher-all:' + id;
+  const wait = Math.max(S.blocked(key), S.blocked(all));
   if (wait) return err(res, 429, `Too many wrong codes. Try again in ${wait} seconds.`);
-  const t = cfg().teachers.find((x) => x.id === req.body?.teacherId && x.active);
-  if (!t || !S.verify(String(req.body?.pin || ''), t.pin)) { S.failed(key); return err(res, 401, 'Wrong code. Ask the administrator if you forgot it.'); }
-  S.succeeded(key);
+  const t = cfg().teachers.find((x) => x.id === id && x.active);
+  if (!t || !S.verify(String(req.body?.pin || ''), t.pin)) { S.failed(key); S.failed(all, 20); return err(res, 401, 'Wrong code. Ask the administrator if you forgot it.'); }
+  S.succeeded(key); S.succeeded(all);
   S.setSession(req, res, 'teacher', t.id);
   res.json({ ok: true, teacher: { id: t.id, name: t.name, uploadToken: S.uploadToken(t.id) } });
 });
@@ -173,99 +193,92 @@ app.get('/api/teacher/me', needTeacher, (req, res) => res.json({ id: req.teacher
 app.post('/api/segments', needUploader, needStorage, async (req, res) => {
   const { segmentId, subject, className, sessionId, startedAt } = req.body || {};
   if (!segmentId || !subject || !className) return err(res, 400, 'missing fields');
-  const known = st.findSegment(String(segmentId));
-  if (known) return res.json({ segmentId, path: st.toPosix(path.join('recordings', known.rel, known.file)), nextSeq: known.nextSeq });
-
-  const t = req.teacher;
-  // The Chromebook's start time files the lesson (it may be sent hours later); refuse nonsense
-  const when = Number.isFinite(Number(startedAt)) ? Number(startedAt) : Date.parse(startedAt);
+  const known = st.findLesson(String(segmentId));
+  if (known) return res.json({ segmentId, path: 'recordings/' + known.relPath, nextSeq: known.nextSeq });
+  // The Chromebook's start time files the lesson (it may be sent hours later). Its clock may be
+  // wrong: each request carries it (X-Client-Time), and the difference with this laptop's clock
+  // corrects the start time. Under 2 minutes is ignored (network delay).
+  const sentAt = Number(req.headers['x-client-time']);
+  const skew = Number.isFinite(sentAt) && Math.abs(Date.now() - sentAt) > 120_000 && Math.abs(Date.now() - sentAt) < 365 * 86400e3 ? Date.now() - sentAt : 0;
+  const when = (Number.isFinite(Number(startedAt)) ? Number(startedAt) : Date.parse(startedAt)) + skew;
   const plausible = Number.isFinite(when) && when > Date.now() - 30 * 86400e3 && when < Date.now() + 10 * 60e3;
-  const now = new Date(plausible ? when : Date.now());
-  const date = `${now.getFullYear()}-${st.pad(now.getMonth() + 1)}-${st.pad(now.getDate())}`;
-  const rel = path.join(String(now.getFullYear()), st.MONTHS[now.getMonth()], st.safe(t.id), st.safe(subject), st.safe(className), date);
-  const dir = path.join(st.P.rec, rel);
-  await fsp.mkdir(dir, { recursive: true });
-  const nums = [...(await fsp.readdir(dir)), ...(await fsp.readdir(path.join(st.P.trash, rel)).catch(() => []))]
-    .filter((f) => /^lesson_\d+/.test(f)).map((f) => Number(f.match(/\d+/)[0]));
-  let n = (nums.length ? Math.max(...nums) : 0) + 1;
-  let file;
-  // 'wx' = create only if new: two lessons started at the same moment never share a file
-  for (;; n++) {
-    file = `lesson_${st.pad(n, 3)}.webm`;
-    if (fs.existsSync(path.join(dir, file))) continue;
-    try { await fsp.writeFile(path.join(dir, file + '.part'), '', { flag: 'wx' }); break; } catch (e) { if (e.code !== 'EEXIST') throw e; }
-  }
-
-  const seg = { id: String(segmentId), sessionId, rel, file, nextSeq: 0, bytes: 0, teacherId: t.id, teacherName: t.name, subject, className, startedAt: now.toISOString(), lastChunkAt: Date.now() };
-  st.segments.set(seg.id, seg);
-  await st.saveSegments();
-  st.log(`START ${t.name} · ${subject} · ${className} → ${st.toPosix(path.join(rel, file))}`);
-  res.json({ segmentId, path: st.toPosix(path.join('recordings', rel, file)), nextSeq: 0 });
+  const l = await st.createLesson({ id: String(segmentId), sessionId, teacher: req.teacher, subject: String(subject), className: String(className), when: new Date(plausible ? when : Date.now()) });
+  res.json({ segmentId, path: 'recordings/' + l.relPath, nextSeq: 0 });
 });
 
 app.post('/api/segments/:id/chunks/:seq', needUploader, needStorage, express.raw({ type: '*/*', limit: '100mb' }), async (req, res) => {
   const seq = Number(req.params.seq);
   if (!Number.isInteger(seq) || seq < 0) return err(res, 400, 'bad piece number');
   if (!Buffer.isBuffer(req.body) || !req.body.length) return err(res, 400, 'empty piece');
-  const seg = st.findSegment(req.params.id);
+  const l = st.findLesson(req.params.id);
+  const r = l && l.teacherId === req.teacher.id ? await st.addChunk(l.id, seq, req.body) : { unknown: true };
   // A piece that cannot be placed is kept aside, never thrown away
-  if (!seg || seg.teacherId !== req.teacher.id) {
-    await st.saveOrphan(req.params.id, seq, req.body, req.teacher.id, seg ? `lesson belongs to ${seg.teacherId}` : 'unknown lesson');
+  if (r.unknown) {
+    await st.saveOrphan(req.params.id, seq, req.body, req.teacher.id, !l ? 'unknown lesson' : l.teacherId !== req.teacher.id ? `lesson belongs to ${l.teacherId}` : 'piece count unknown (index rebuilt)');
     return res.json({ ok: true, orphaned: true });
   }
-  const r = await st.addChunk(seg, seq, req.body);
   if (r.outOfOrder) return res.status(409).json({ error: 'out of order', expected: r.expected });
   res.json({ ok: true, ...r });
 });
 
 app.post('/api/segments/:id/finish', needUploader, needStorage, async (req, res) => {
-  const seg = st.findSegment(req.params.id);
-  if (!seg) return res.json({ ok: true, alreadyFinished: true });
-  if (seg.teacherId !== req.teacher.id) { st.log(`IGNORED finish of ${req.params.id} sent by ${req.teacher.id}`); return res.json({ ok: true, ignored: true }); }
+  const l = st.findLesson(req.params.id);
+  if (!l) return res.json({ ok: true, alreadyFinished: true });
+  if (l.teacherId !== req.teacher.id) { st.log(`IGNORED finish of ${req.params.id} sent by ${req.teacher.id}`); return res.json({ ok: true, ignored: true }); }
   // durationSec is null when the page closed the file after a crash: computed from the pieces' times
   const d = req.body?.durationSec;
-  res.json({ ok: true, path: await st.finishSegment(seg, d == null ? null : Number(d) || 0, d == null ? 'recovered after an interruption' : '') });
+  res.json({ ok: true, path: await st.finishLesson(l.id, d == null ? null : Number(d) || 0, d == null ? 'recovered after an interruption' : '') });
 });
 
 // =====================================================================
 // Dashboard (admins)
 // =====================================================================
-app.get('/api/recordings', needAdmin, async (_req, res) => res.json(await st.listRecordings()));
-
-app.get('/api/live', needAdmin, (_req, res) => {
-  const now = Date.now();
-  res.json([...st.segments.values()].filter(st.isLive).map((s) => ({
-    teacherName: s.teacherName, subject: s.subject, className: s.className,
-    path: st.toPosix(path.join('recordings', s.rel, s.file)), bytes: s.bytes, startedAt: s.startedAt,
-    secondsSinceLastChunk: Math.round((now - s.lastChunkAt) / 1000),
-  })));
+// One page of lessons, filtered by the server: ?limit=50&offset=0&q=&subject=&className=&date=&hidden=visible|all|only
+app.get('/api/recordings', needAdmin, (req, res) => {
+  const q = req.query;
+  const str = (v) => (typeof v === 'string' ? v.slice(0, 200) : '');
+  const limit = Math.max(1, Math.min(500, Number(q.limit) || 50));
+  const offset = Math.max(0, Number(q.offset) || 0);
+  const hidden = ['visible', 'all', 'only'].includes(q.hidden) ? q.hidden : 'visible';
+  res.json(st.listLessons({ q: str(q.q), subject: str(q.subject), className: str(q.className), date: str(q.date), teacherId: str(q.teacherId), hidden }, limit, offset));
 });
 
+// Compare the index with the drive now (files moved or deleted by hand in File Explorer)
+app.post('/api/recordings/rescan', needAdmin, needStorage, async (req, res) => {
+  const r = await st.syncIndex(`requested by ${req.admin.username}`);
+  res.json({ ok: true, ...r });
+});
+
+const liveView = (l) => ({
+  teacherName: l.teacherName, subject: l.subject, className: l.className, path: 'recordings/' + l.relPath + '.part',
+  bytes: l.bytes, startedAt: l.startedAt, secondsSinceLastChunk: Math.round((Date.now() - l.lastChunkAt) / 1000),
+});
+app.get('/api/live', needAdmin, (_req, res) => res.json(st.liveLessons().map(liveView)));
+
 app.get('/api/storage', needAdmin, async (_req, res) => {
-  const items = await st.listRecordings();
-  const used = items.reduce((a, r) => a + r.bytes, 0);
-  const timed = items.filter((r) => r.durationSec > 5);
-  const timedBytes = timed.reduce((a, r) => a + r.bytes, 0);
-  const timedSec = timed.reduce((a, r) => a + r.durationSec, 0);
+  const s = st.stats() || { count: 0, used: 0, teachers: 0, timedSec: 0, timedBytes: 0 };
   let free = null, total = null;
-  try { const s = await fsp.statfs(st.P.root); free = s.bavail * s.bsize; total = s.blocks * s.bsize; } catch {}
-  res.json({ root: st.P.root, used, count: items.length, freeOnDisk: free, capacity: total, recordedHours: timedSec / 3600, bytesPerHour: timedSec ? (timedBytes / timedSec) * 3600 : null });
+  try { const d = await fsp.statfs(st.P.root); free = d.bavail * d.bsize; total = d.blocks * d.bsize; } catch {}
+  res.json({
+    root: st.P.root, used: s.used, count: s.count, teachers: s.teachers, freeOnDisk: free, capacity: total,
+    recordedHours: s.timedSec / 3600, bytesPerHour: s.timedSec ? (s.timedBytes / s.timedSec) * 3600 : null,
+    driveMissing: !st.available, indexing: st.indexing,
+  });
 });
 
 app.post('/api/recordings/hide', needAdmin, async (req, res) => {
   const abs = st.resolveRecording(req.body?.path);
   if (!abs) return err(res, 404, 'not found');
-  const key = st.toPosix(path.relative(st.P.rec, abs)).replace(/\.part$/, '');
-  if (req.body?.hidden === false) st.hidden.delete(key); else st.hidden.add(key);
-  await st.saveHidden();
-  st.log(`${req.body?.hidden === false ? 'SHOW' : 'HIDE'} ${key} (by ${req.admin.username})`);
+  const hide = req.body?.hidden !== false;
+  if (!(await st.setHidden(abs, hide))) return err(res, 404, 'not found');
+  st.log(`${hide ? 'HIDE' : 'SHOW'} ${req.body.path} (by ${req.admin.username})`);
   res.json({ ok: true });
 });
 
 app.post('/api/recordings/delete', needAdmin, async (req, res) => {
   const abs = st.resolveRecording(req.body?.path);
   if (!abs) return err(res, 404, 'not found');
-  if ([...st.segments.values()].some((s) => path.join(st.P.rec, s.rel, s.file + '.part') === abs && st.isLive(s))) return err(res, 409, 'This lesson is being recorded right now.');
+  if (st.liveLessons().some((l) => st.partPath(l) === abs)) return err(res, 409, 'This lesson is being recorded right now.');
   await st.moveToTrash(abs, `DELETE (by ${req.admin.username})`);
   res.json({ ok: true });
 });
@@ -305,7 +318,7 @@ app.put('/api/settings/general', needAdmin, (req, res) => {
 
 app.put('/api/settings/storage', needAdmin, async (req, res) => {
   const target = String(req.body?.path || '').trim();
-  if ([...st.segments.values()].some(st.isLive)) return err(res, 409, 'A lesson is being recorded. Change the folder when nobody is recording.');
+  if (st.liveLessons().length) return err(res, 409, 'A lesson is being recorded. Change the folder when nobody is recording.');
   const check = await st.checkFolder(target, { create: true });
   if (!check.ok) return err(res, 400, check.error);
   const before = st.P.root;
@@ -345,7 +358,7 @@ app.put('/api/teachers/:id', needAdmin, (req, res) => {
   if (!t) return err(res, 404, 'not found');
   S.update(() => {
     if (req.body?.name != null && String(req.body.name).trim()) t.name = String(req.body.name).trim();
-    if (req.body?.active != null) t.active = !!req.body.active;
+    if (req.body?.active != null) { if (t.active && !req.body.active) S.endSessions(t); t.active = !!req.body.active; }
   });
   res.json({ ok: true });
 });
@@ -353,12 +366,12 @@ app.post('/api/teachers/:id/reset-pin', needAdmin, (req, res) => {
   const t = cfg().teachers.find((x) => x.id === req.params.id);
   if (!t) return err(res, 404, 'not found');
   const pin = S.newPin();
-  S.update(() => { t.pin = S.hash(pin); });
+  S.update(() => { t.pin = S.hash(pin); S.endSessions(t); }); // the old code's sessions end
   st.log(`TEACHER code reset: ${t.name} (${t.id}) by ${req.admin.username}`);
   res.json({ id: t.id, name: t.name, pin });
 });
 app.delete('/api/teachers/:id', needAdmin, (req, res) => {
-  if ([...st.segments.values()].some((s) => s.teacherId === req.params.id && st.isLive(s))) return err(res, 409, 'This teacher is recording right now.');
+  if (st.liveLessons().some((l) => l.teacherId === req.params.id)) return err(res, 409, 'This teacher is recording right now.');
   S.update((s) => { s.teachers = s.teachers.filter((x) => x.id !== req.params.id); });
   st.log(`TEACHER removed: ${req.params.id} by ${req.admin.username} (recordings kept)`);
   res.json({ ok: true });
@@ -380,7 +393,8 @@ app.put('/api/admins/:id/password', needAdmin, (req, res) => {
   const a = cfg().admins.find((x) => x.id === req.params.id);
   if (!a) return err(res, 404, 'not found');
   if (String(req.body?.password || '').length < 6) return err(res, 400, 'The password needs at least 6 characters.');
-  S.update(() => { a.hash = S.hash(req.body.password); });
+  S.update(() => { a.hash = S.hash(req.body.password); S.endSessions(a); }); // signed out everywhere
+  if (a.id === req.admin.id) S.setSession(req, res, 'admin', a.id); // …except here
   st.log(`ADMIN password changed: ${a.username} by ${req.admin.username}`);
   res.json({ ok: true });
 });
@@ -412,8 +426,11 @@ app.get('/ca.crt', (_req, res) => {
   res.sendFile(tls.caPath);
 });
 
+// The certificate is downloaded over plain HTTP: its fingerprint, shown on the System page and in
+// the Chromebook's certificate details, proves it is the school's.
+const caFingerprint = () => { try { return new crypto.X509Certificate(fs.readFileSync(tls.caPath)).fingerprint256; } catch { return null; } };
 const network = () => ({
-  httpPort: PORT, httpsPort: tls ? HTTPS_PORT : null,
+  httpPort: PORT, httpsPort: tls ? HTTPS_PORT : null, caFingerprint: tls ? caFingerprint() : null,
   urls: tls ? IPS.map((x) => `https://${x}:${HTTPS_PORT}`) : [],
   certUrls: IPS.map((x) => `http://${x}:${PORT}/ca.crt`),
 });
@@ -422,13 +439,14 @@ app.get('/api/network', needAdmin, (_req, res) => res.json(network()));
 app.get('/api/system', needAdmin, async (_req, res) => {
   let disk = null;
   try { const s = await fsp.statfs(st.P.root); disk = { free: s.bavail * s.bsize, total: s.blocks * s.bsize }; } catch {}
-  const items = await st.listRecordings();
+  const s = st.stats();
   res.json({
     version: VERSION, hostname: os.hostname(), uptimeSec: Math.round((Date.now() - STARTED) / 1000),
     storage: { path: st.P.root, ...disk }, backup: { ...cfg().backup, ...jobs.status.backup },
     retention: { ...cfg().retention, ...jobs.status.retention }, network: network(),
-    lastRecording: items.find((r) => r.status === 'saved')?.startedAt || null,
-    live: [...st.segments.values()].filter(st.isLive).length,
+    lastRecording: s?.lastSaved || null,
+    live: st.liveLessons().length,
+    index: { available: st.available, building: st.indexing, lastSync: st.lastSync() || null },
     dataFolder: S.DATA_DIR,
   });
 });
@@ -439,7 +457,7 @@ app.get('/api/system', needAdmin, async (_req, res) => {
 const DIST = path.join(S.APP_ROOT, 'dist');
 app.use('/docs', express.static(path.join(S.APP_ROOT, 'docs')));
 app.use(express.static(DIST, { setHeaders: (res, p) => { if (p.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); } }));
-app.get('*', (_req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(DIST, 'index.html')); });
+app.get('/{*any}', (_req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(DIST, 'index.html')); });
 
 // Unexpected errors: log them, never crash the server
 const DRIVE_ERRORS = new Set(['ENOENT', 'EIO', 'EACCES', 'EPERM', 'EBUSY', 'ENODEV', 'ENXIO', 'EROFS', 'UNKNOWN']);
@@ -448,17 +466,23 @@ app.use((e, req, res, _next) => {
   if (e.type === 'entity.parse.failed') return err(res, 400, 'Invalid request.');
   if (e.type === 'entity.too.large') return err(res, 413, 'This piece is too large.');
   if (e.code === 'ENOSPC') { st.log(`DRIVE FULL ${req.method} ${req.path}`); return err(res, 507, 'The recordings drive is full. Your recording is kept on this device.'); }
-  if (DRIVE_ERRORS.has(e.code)) {
+  const sqlite = e.code === 'ERR_SQLITE_ERROR' ? e.errcode & 0xff : 0; // SQLite primary result code
+  if (sqlite === 13) { st.log(`DRIVE FULL (index) ${req.method} ${req.path}`); return err(res, 507, 'The recordings drive is full. Your recording is kept on this device.'); }
+  if (DRIVE_ERRORS.has(e.code) || sqlite === 10 || sqlite === 14) { // 10 I/O error, 14 cannot open
+    st.checkDrive();
     st.log(`STORAGE ERROR ${req.method} ${req.path}: ${e.code} ${e.message}`);
     return err(res, 503, 'The recordings drive is not available. Your recording is kept on this device.');
   }
   st.log(`ERROR ${e.stack || e}`);
   err(res, 500, 'Server error: ' + e.message);
 });
-process.on('uncaughtException', (e) => st.log(`UNCAUGHT ${e.stack || e}`));
+// An unexpected crash: log it and stop. Windows starts the server again within seconds
+// (run-server.cmd), in a clean state; every confirmed piece is already on the disk.
+process.on('uncaughtException', (e) => { st.log(`UNCAUGHT ${e.stack || e}`); process.exit(1); });
 process.on('unhandledRejection', (e) => st.log(`UNHANDLED ${e?.stack || e}`));
 
-const httpServer = app.listen(PORT, '0.0.0.0', () => {
+const httpServer = app.listen(PORT, '0.0.0.0', (e) => {
+  if (e) return; // reported by the 'error' handler below
   st.log(`Taleem Lens ${VERSION} ready${cfg().configured ? ` for "${cfg().school.name}"` : ' — open http://localhost:' + PORT + ' to set it up'}`);
   st.log(`  Storage folder : ${st.P.root}`);
   st.log(`  On this laptop : http://localhost:${PORT}`);

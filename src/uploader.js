@@ -37,6 +37,7 @@ export class Uploader {
     this.lastError = '';
     this.failures = 0;
     this.stopped = false;
+    this.storageError = false;
     this.onChange = onChange;
     this.dbReady = openDb();
   }
@@ -64,6 +65,8 @@ export class Uploader {
     const db = await this.dbReady;
     const { onDone, ...stored } = op;
     op.key = await tx(db, 'readwrite', (s) => s.add(stored));
+    // not saved on the device (storage full or blocked): it is only in memory until sent
+    if (op.key == null) this.storageError = true;
     this.q.push(op);
     this.emit();
     this.pump();
@@ -76,7 +79,7 @@ export class Uploader {
   pendingBytes() { return this.q.reduce((a, o) => a + (o.blob?.size || 0), 0); }
   emit() {
     if (this.stopped) return;
-    this.onChange?.({ queued: this.q.length, pendingBytes: this.pendingBytes(), online: this.online, uploaded: this.uploaded, authLost: this.authLost, lastError: this.lastError });
+    this.onChange?.({ queued: this.q.length, pendingBytes: this.pendingBytes(), online: this.online, uploaded: this.uploaded, authLost: this.authLost, lastError: this.lastError, storageError: this.storageError });
   }
   async idle(maxMs = 20000) {
     const end = Date.now() + maxMs;
@@ -115,7 +118,8 @@ export class Uploader {
 
   async send(op) {
     // The teacher's upload token travels with every piece: the right teacher's file, whoever is signed in now
-    const headers = op.auth ? { 'X-Upload-Token': op.auth } : {};
+    // X-Client-Time: this device's clock, so the server can correct a wrong clock
+    const headers = { 'X-Client-Time': String(Date.now()), ...(op.auth ? { 'X-Upload-Token': op.auth } : {}) };
     let url, body;
     if (op.type === 'create') {
       url = '/api/segments'; headers['Content-Type'] = 'application/json'; body = JSON.stringify(op.body);

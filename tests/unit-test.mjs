@@ -76,6 +76,16 @@ try {
   const copy = JSON.parse(fs.readFileSync(path.join(STORE, 'system_logs', 'config_backup', 'settings.json'), 'utf8'));
   ok(copy.configured === true && !('secret' in copy), 'settings copied without the session secret');
   ok(fs.existsSync(path.join(old, 'ca.crt')) && !fs.existsSync(path.join(old, 'ca.key')) && !fs.existsSync(path.join(old, 'server.key')), 'no private key on the drive (old copy removed)');
+
+  console.log('Sign-in limits and logs');
+  for (let i = 0; i < 19; i++) S.failed('teacher-all:T', 20);
+  ok(!S.blocked('teacher-all:T'), '19 wrong codes for one teacher across devices: not locked');
+  S.failed('teacher-all:T', 20);
+  ok(S.blocked('teacher-all:T') > 0, '20th wrong code: that teacher is locked on every device');
+  const LOG = path.join(STORE, 'system_logs', 'client.log'); // not written yet by this process
+  fs.writeFileSync(LOG, Buffer.alloc(10_000_100, 120));
+  st.appendLog('client.log', 'after rotation');
+  ok(fs.statSync(LOG + '.1').size > 10e6 && fs.readFileSync(LOG, 'utf8').includes('after rotation') && fs.statSync(LOG).size < 200, 'log over 10 MB rotated to <name>.1');
 } catch (e) {
   fail++;
   console.log('CRASH', e);

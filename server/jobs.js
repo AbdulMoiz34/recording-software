@@ -11,34 +11,50 @@ export const status = {
 };
 let backupRun = null;
 
-// Copy every saved lesson that is not yet in the backup folder (same path, same size).
-// If a copy is already running, wait for it instead of starting a second one.
-export function runBackup() {
-  if (!backupRun) backupRun = doBackup().finally(() => { backupRun = null; });
+// Copy saved lessons to the backup folder. Every 15 minutes: only what changed, from the index.
+// Once a day (and when the backup folder changes): a full check of every file, by size.
+let lastFull = 0;
+export function runBackup({ full = false } = {}) {
+  if (!backupRun) backupRun = doBackup(full).finally(() => { backupRun = null; });
   return backupRun;
 }
 
-async function doBackup() {
+async function copyOne(src, dest) {
+  await fsp.mkdir(path.dirname(dest), { recursive: true });
+  await fsp.copyFile(src, dest + '.copying');
+  await st.renameRetry(dest + '.copying', dest);
+}
+
+async function doBackup(full) {
   const cfg = S.get().backup;
-  if (!cfg.enabled || !cfg.path || !st.P) return status.backup;
+  if (!cfg.enabled || !cfg.path || !st.P || !st.available) return status.backup;
   status.backup.lastRun = new Date().toISOString();
   let copied = 0;
   try {
     const target = path.resolve(cfg.path);
     if ((target + path.sep).toLowerCase().startsWith((st.P.root + path.sep).toLowerCase())) throw new Error('The backup folder cannot be inside the recordings folder. Use another drive.');
     await fsp.mkdir(target, { recursive: true });
-    const files = await st.walk(st.P.rec, (n) => /\.(webm|json)$/.test(n));
-    for (const f of files) {
-      const rel = path.relative(st.P.rec, f);
-      const dest = path.join(target, 'recordings', rel);
-      const a = await fsp.stat(f);
-      let b = null;
-      try { b = await fsp.stat(dest); } catch {}
-      if (b && b.size === a.size) continue;
-      await fsp.mkdir(path.dirname(dest), { recursive: true });
-      await fsp.copyFile(f, dest + '.copying');
-      await fsp.rename(dest + '.copying', dest);
-      copied++;
+    if (st.backupTarget() !== target) { st.resetBackups(); st.setBackupTarget(target); full = true; }
+    if (Date.now() - lastFull > 24 * 3600e3) full = true;
+    if (full) {
+      for (const f of await st.walk(st.P.rec, (n) => /\.(webm|json)$/.test(n))) {
+        const dest = path.join(target, 'recordings', path.relative(st.P.rec, f));
+        const a = await fsp.stat(f);
+        const b = await fsp.stat(dest).catch(() => null);
+        if (b && b.size === a.size) continue;
+        await copyOne(f, dest);
+        copied++;
+      }
+      lastFull = Date.now();
+    }
+    for (const l of st.lessonsToBackUp()) {
+      const src = st.finalPath(l);
+      if (!fs.existsSync(src)) continue; // removed by hand: the daily index sync forgets it
+      const dest = path.join(target, 'recordings', ...l.relPath.split('/'));
+      if (!full) { await copyOne(src, dest); copied++; }
+      const meta = src.replace(/\.webm$/, '.json');
+      if (fs.existsSync(meta)) await copyOne(meta, dest.replace(/\.webm$/, '.json'));
+      st.backedUp(l);
     }
     status.backup = { ...status.backup, lastOk: new Date().toISOString(), copied, error: '' };
     if (copied) st.log(`BACKUP ${copied} file(s) copied to ${target}`);
@@ -52,14 +68,14 @@ async function doBackup() {
 // Lessons older than N days go to the trash; the trash is emptied after M days
 export async function runRetention() {
   const { days, trashDays } = S.get().retention;
-  if (!st.P) return;
+  if (!st.P || !st.available) return;
   status.retention.lastRun = new Date().toISOString();
   let moved = 0, purged = 0;
   if (days > 0) {
-    const limit = Date.now() - days * 86400e3;
-    for (const f of await st.walk(st.P.rec, (n) => n.endsWith('.webm'))) {
-      const s = await fsp.stat(f);
-      if (s.mtimeMs < limit) { await st.moveToTrash(f, `AUTO-CLEAN (older than ${days} days)`); moved++; }
+    for (const l of st.lessonsClosedBefore(Date.now() - days * 86400e3)) {
+      if (!fs.existsSync(st.finalPath(l))) continue;
+      await st.moveToTrash(st.finalPath(l), `AUTO-CLEAN (older than ${days} days)`);
+      moved++;
     }
   }
   if (trashDays > 0 && fs.existsSync(st.P.trash)) {
@@ -77,13 +93,14 @@ export async function runRetention() {
 // A teacher closed the tab or the laptop died: close files that got nothing for 2 hours.
 // Closing is not the end: if the Chromebook comes back later, its pieces are still added.
 export async function closeStaleSegments() {
-  if (!st.P || !st.available) return;
-  for (const seg of [...st.segments.values()]) {
-    if (Date.now() - seg.lastChunkAt > 2 * 3600e3) {
-      await st.finishSegment(seg, null, 'interrupted (closed automatically)');
-    }
+  for (const l of st.lessonsStale(Date.now() - 2 * 3600e3)) {
+    await st.finishLesson(l.id, null, 'interrupted (closed automatically)');
   }
-  await st.pruneClosed();
+}
+
+// Once a day: compare the index with the files (videos moved or deleted by hand)
+export async function dailySync() {
+  if (st.available && Date.now() - st.lastSync() > 24 * 3600e3) await st.syncIndex('daily check');
 }
 
 // A copy of the settings on the recordings drive: if the admin laptop dies, plug the drive into a
@@ -111,4 +128,6 @@ export function startJobs() {
   setInterval(safeRun(runRetention), 60 * 60_000);
   setTimeout(safeRun(runRetention), 5 * 60_000);
   setInterval(safeRun(closeStaleSegments), 10 * 60_000);
+  setTimeout(safeRun(dailySync), 2 * 60_000);
+  setInterval(safeRun(dailySync), 60 * 60_000);
 }
