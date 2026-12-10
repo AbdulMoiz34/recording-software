@@ -34,6 +34,8 @@ export class Uploader {
     this.online = true;
     this.uploaded = 0;
     this.authLost = false;
+    this.lastError = '';
+    this.failures = 0;
     this.onChange = onChange;
     this.dbReady = openDb();
   }
@@ -44,13 +46,14 @@ export class Uploader {
     const rows = (await tx(db, 'readonly', (s) => s.getAll())) || [];
     if (!rows.length) return 0;
     rows.sort((a, b) => a.key - b.key);
-    // files that were never closed: close them after their last piece
-    const open = new Set();
+    // files that were never closed: close them after their last piece, with the same teacher's token
+    const open = new Map();
     for (const r of rows) {
-      if (r.type === 'finish') open.delete(r.segmentId); else open.add(r.segmentId);
+      const id = r.segmentId || r.body?.segmentId;
+      if (r.type === 'finish') open.delete(id); else open.set(id, r.auth);
     }
     this.q.push(...rows);
-    for (const segmentId of open) await this.push({ type: 'finish', segmentId, durationSec: null });
+    for (const [segmentId, auth] of open) await this.push({ type: 'finish', segmentId, durationSec: null, auth });
     this.emit();
     this.pump();
     return rows.length;
@@ -67,7 +70,7 @@ export class Uploader {
 
   pendingBytes() { return this.q.reduce((a, o) => a + (o.blob?.size || 0), 0); }
   emit() {
-    this.onChange?.({ queued: this.q.length, pendingBytes: this.pendingBytes(), online: this.online, uploaded: this.uploaded, authLost: this.authLost });
+    this.onChange?.({ queued: this.q.length, pendingBytes: this.pendingBytes(), online: this.online, uploaded: this.uploaded, authLost: this.authLost, lastError: this.lastError });
   }
   async idle(maxMs = 20000) {
     const end = Date.now() + maxMs;
@@ -87,12 +90,17 @@ export class Uploader {
         if (op.blob) this.uploaded += op.blob.size;
         this.online = true;
         this.authLost = false;
+        this.lastError = '';
+        this.failures = 0;
         this.emit();
       } catch (e) {
+        // Never drop a piece: wait and try again (2 s, then longer, up to 30 s)
         this.online = false;
         this.authLost = e.status === 401;
+        this.lastError = e.message;
+        this.failures += 1;
         this.emit();
-        await sleep(this.authLost ? 5000 : 2000);
+        await sleep(Math.min(30000, 2000 * 2 ** Math.min(4, this.failures - 1)));
       }
     }
     this.busy = false;
@@ -100,16 +108,33 @@ export class Uploader {
   }
 
   async send(op) {
-    let r;
+    // The teacher's upload token travels with every piece: the right teacher's file, whoever is signed in now
+    const headers = op.auth ? { 'X-Upload-Token': op.auth } : {};
+    let url, body;
     if (op.type === 'create') {
-      r = await fetch('/api/segments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(op.body) });
+      url = '/api/segments'; headers['Content-Type'] = 'application/json'; body = JSON.stringify(op.body);
     } else if (op.type === 'chunk') {
-      r = await fetch(`/api/segments/${op.segmentId}/chunks/${op.seq}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: op.blob });
+      url = `/api/segments/${op.segmentId}/chunks/${op.seq}`; headers['Content-Type'] = 'application/octet-stream'; body = op.blob;
     } else {
-      r = await fetch(`/api/segments/${op.segmentId}/finish`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ durationSec: op.durationSec }) });
+      url = `/api/segments/${op.segmentId}/finish`; headers['Content-Type'] = 'application/json'; body = JSON.stringify({ durationSec: op.durationSec });
     }
-    if ((r.status === 404 || r.status === 403) && op.type !== 'create') return; // already closed on the server: drop
-    if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+    // A request that gets no answer is abandoned and tried again (a hung request used to freeze the queue)
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), op.type === 'chunk' ? 90000 : 20000);
+    let r;
+    try {
+      r = await fetch(url, { method: 'POST', headers, body, signal: ctl.signal });
+    } catch (e) {
+      const x = new Error(e.name === 'AbortError' ? 'the server did not answer' : 'the server cannot be reached');
+      x.status = 0;
+      throw x;
+    } finally { clearTimeout(timer); }
+    if (!r.ok) {
+      const data = await r.json().catch(() => ({}));
+      const e = new Error(data.error || 'HTTP ' + r.status);
+      e.status = r.status;
+      throw e;
+    }
     op.onDone?.(await r.json());
   }
 }

@@ -29,25 +29,126 @@ export function log(msg) {
   if (P) fs.appendFile(path.join(P.logs, 'server.log'), line, () => {});
 }
 
+// ---- writes that survive a power cut ----
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Windows may hold a file for a moment (antivirus, indexing, backup): retry a rename a few times
+export async function renameRetry(from, to) {
+  for (let i = 0; ; i++) {
+    try { return await fsp.rename(from, to); } catch (e) {
+      if (i >= 8 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
+      await sleep(50 * (i + 1));
+    }
+  }
+}
+// Temp file, flushed to the disk, then renamed: after a power cut the file is either
+// the old version or the new one, never half-written.
+export async function writeFileAtomic(file, data) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  const fh = await fsp.open(tmp, 'w');
+  try { await fh.writeFile(data); await fh.sync(); } finally { await fh.close(); }
+  await renameRetry(tmp, file);
+}
+// Append a piece and flush it to the disk before the teacher's Chromebook is told "received"
+async function appendDurable(file, buf) {
+  const fh = await fsp.open(file, 'a');
+  try { await fh.appendFile(buf); await fh.datasync(); } finally { await fh.close(); }
+}
+// Several requests may ask to save the same state file at once: one write at a time,
+// and a caller always waits for a write that started after its own change.
+function saver(name, snapshot) {
+  let running = Promise.resolve();
+  let queued = null;
+  return () => {
+    if (queued) return queued;
+    queued = running.catch(() => {}).then(() => {
+      queued = null;
+      running = writeFileAtomic(path.join(P.logs, name), JSON.stringify(snapshot(), null, 1));
+      return running;
+    });
+    return queued;
+  };
+}
+// One request at a time per lesson: two copies of the same piece can never both be written
+const locks = new Map();
+async function withLock(id, fn) {
+  const prev = locks.get(id) || Promise.resolve();
+  let release;
+  const mine = new Promise((r) => { release = r; });
+  const chain = prev.then(() => mine);
+  locks.set(id, chain);
+  await prev;
+  try { return await fn(); } finally { release(); if (locks.get(id) === chain) locks.delete(id); }
+}
+
 // ---- state kept on the drive, so a restart or a power cut resumes cleanly ----
-export const segments = new Map();
+export const segments = new Map(); // lessons receiving pieces
+export const closed = new Map();   // finished lessons, kept 14 days so late pieces still reach their file
 export let hidden = new Set();
+export let available = false;      // the recordings drive is reachable
+let lastTry = 0;
+
+export const partPath = (s) => path.join(P.rec, s.rel, s.file + '.part');
+export const finalPath = (s) => path.join(P.rec, s.rel, s.file);
+const metaPath = (s) => path.join(P.rec, s.rel, s.file.replace(/\.webm$/, '.json'));
+export const findSegment = (id) => segments.get(id) || closed.get(id) || null;
+
+export const saveSegments = saver('active_segments.json', () => [...segments.values()]);
+export const saveClosed = saver('closed_segments.json', () => [...closed.values()]);
+export const saveHidden = saver('hidden.json', () => [...hidden]);
 
 export function useStorage(root) {
-  const next = paths(root);
-  for (const d of [next.rec, next.backups, next.logs]) fs.mkdirSync(d, { recursive: true });
-  P = next;
-  segments.clear();
-  try { for (const s of JSON.parse(fs.readFileSync(path.join(P.logs, 'active_segments.json'), 'utf8'))) segments.set(s.id, s); } catch {}
-  try { hidden = new Set(JSON.parse(fs.readFileSync(path.join(P.logs, 'hidden.json'), 'utf8'))); } catch { hidden = new Set(); }
+  P = paths(root);
+  segments.clear(); closed.clear(); hidden = new Set();
+  lastTry = Date.now();
+  try {
+    // The recordings folder must already exist (made by the setup or the Storage settings).
+    // Never re-create it: with the drive unplugged that would quietly record onto another disk.
+    if (!fs.existsSync(P.root)) throw Object.assign(new Error('folder not found'), { code: 'ENOENT' });
+    for (const d of [P.rec, P.backups, P.logs]) fs.mkdirSync(d, { recursive: true });
+  } catch (e) {
+    available = false;
+    log(`RECORDINGS DRIVE NOT AVAILABLE (${P.root}): ${e.code || e.message}. Pieces wait on the Chromebooks until it is back.`);
+    return;
+  }
+  available = true;
+  const read = (name) => {
+    try { return JSON.parse(fs.readFileSync(path.join(P.logs, name), 'utf8')); } catch (e) {
+      if (e.code !== 'ENOENT') log(`WARNING ${name} could not be read (${e.message})`);
+      return null;
+    }
+  };
+  for (const s of read('active_segments.json') || []) segments.set(s.id, s);
+  for (const s of read('closed_segments.json') || []) closed.set(s.id, s);
+  hidden = new Set(read('hidden.json') || []);
+  for (const s of [...segments.values()]) reconcile(s);
   if (segments.size) log(`Restored ${segments.size} unfinished file(s) after restart`);
 }
 
-export function saveSegments() {
-  fs.writeFileSync(path.join(P.logs, 'active_segments.json'), JSON.stringify([...segments.values()], null, 1));
+// The drive was missing: try again (at most every 5 s) when a request needs it
+export function retryStorage() {
+  if (!available && Date.now() - lastTry > 5000) useStorage(S.get().storagePath);
+  return available;
 }
-export function saveHidden() {
-  fs.writeFileSync(path.join(P.logs, 'hidden.json'), JSON.stringify([...hidden], null, 1));
+
+// After a power cut the file can hold a piece the server never confirmed (written, state not
+// saved). The Chromebook still has that piece and sends it again, so cut the file back.
+function reconcile(s) {
+  const name = toPosix(path.join(s.rel, s.file));
+  if (!fs.existsSync(partPath(s)) && fs.existsSync(finalPath(s))) {
+    // power cut between "rename" and "save state": the lesson was already finished
+    s.closedAt = s.closedAt || Date.now();
+    segments.delete(s.id); closed.set(s.id, s);
+    return;
+  }
+  try {
+    const size = fs.statSync(partPath(s)).size;
+    if (size > s.bytes) {
+      fs.truncateSync(partPath(s), s.bytes);
+      log(`RECOVERED ${name}: removed ${size - s.bytes} bytes of a piece that was not confirmed (it will be sent again)`);
+    } else if (size < s.bytes) {
+      log(`WARNING ${name}: the file is ${s.bytes - size} bytes shorter than recorded`);
+    }
+  } catch (e) { log(`WARNING ${name}: ${e.message}`); }
 }
 
 // Can this folder hold recordings? Checked without creating anything:
@@ -88,21 +189,76 @@ export async function listDrives() {
 }
 
 // ---- segments (one 30-min file each) ----
-export async function finishSegment(seg, durationSec, reason = '') {
-  const dir = path.join(P.rec, seg.rel);
-  const part = path.join(dir, seg.file + '.part');
-  if (fs.existsSync(part)) await fsp.rename(part, path.join(dir, seg.file));
+// Add piece number `seq`. Pieces arrive in order; a piece already received is ignored.
+export function addChunk(seg, seq, buf) {
+  return withLock(seg.id, async () => {
+    if (seq < seg.nextSeq) {
+      await (seg.closedAt ? saveClosed() : saveSegments()); // make sure "received" is on the disk
+      return { duplicate: true };
+    }
+    if (seq > seg.nextSeq) return { outOfOrder: true, expected: seg.nextSeq };
+    await appendDurable(seg.closedAt ? finalPath(seg) : partPath(seg), buf);
+    seg.nextSeq += 1;
+    seg.bytes += buf.length;
+    seg.lastChunkAt = Date.now();
+    if (seg.closedAt) {
+      // a late piece of a lesson closed automatically (Chromebook was offline a long time)
+      await writeMeta(seg);
+      await saveClosed();
+    } else await saveSegments();
+    return { bytes: seg.bytes };
+  });
+}
+
+async function writeMeta(seg) {
   const meta = {
     teacherId: seg.teacherId, teacherName: seg.teacherName, subject: seg.subject, className: seg.className,
-    sessionId: seg.sessionId, startedAt: seg.startedAt, endedAt: new Date(reason ? seg.lastChunkAt : Date.now()).toISOString(),
-    durationSec: durationSec != null ? Math.round(durationSec) : Math.round((seg.lastChunkAt - Date.parse(seg.startedAt)) / 1000),
-    bytes: seg.bytes, ...(reason ? { note: reason } : {}),
+    sessionId: seg.sessionId, startedAt: seg.startedAt, endedAt: new Date(seg.lastChunkAt).toISOString(),
+    durationSec: seg.durationSec != null ? seg.durationSec : Math.max(0, Math.round((seg.lastChunkAt - Date.parse(seg.startedAt)) / 1000)),
+    bytes: seg.bytes, ...(seg.note ? { note: seg.note } : {}),
   };
-  await fsp.writeFile(path.join(dir, seg.file.replace(/\.webm$/, '.json')), JSON.stringify(meta, null, 2));
-  segments.delete(seg.id);
-  saveSegments();
-  log(`SAVED ${toPosix(path.join(seg.rel, seg.file))} (${(seg.bytes / 1e6).toFixed(1)} MB, ${meta.durationSec}s)${reason ? ' — ' + reason : ''}`);
-  return toPosix(path.join('recordings', seg.rel, seg.file));
+  await writeFileAtomic(metaPath(seg), JSON.stringify(meta, null, 2));
+}
+
+// Close a lesson file: lesson_NNN.webm.part → lesson_NNN.webm + lesson_NNN.json.
+// durationSec comes from the teacher's page; null = closed after an interruption.
+// The lesson stays known for 14 days: pieces arriving later are still added to it.
+export function finishSegment(seg, durationSec, reason = '') {
+  return withLock(seg.id, async () => {
+    const first = !seg.closedAt;
+    if (first) {
+      if (fs.existsSync(partPath(seg))) await renameRetry(partPath(seg), finalPath(seg));
+      seg.closedAt = Date.now();
+    }
+    if (durationSec != null) { seg.durationSec = Math.round(durationSec); seg.note = ''; seg.byTeacher = true; }
+    else if (!seg.byTeacher) seg.note = reason;
+    await writeMeta(seg);
+    closed.set(seg.id, seg);
+    await saveClosed();
+    if (segments.delete(seg.id)) await saveSegments();
+    if (first) log(`SAVED ${toPosix(path.join(seg.rel, seg.file))} (${(seg.bytes / 1e6).toFixed(1)} MB)${seg.note ? ' — ' + seg.note : ''}`);
+    return toPosix(path.join('recordings', seg.rel, seg.file));
+  });
+}
+
+// A piece the server cannot place (unknown lesson, other teacher): never thrown away,
+// kept in system_logs/orphan_pieces/<lesson id>/ so it can be recovered by hand.
+export async function saveOrphan(segmentId, seq, buf, teacherId, why) {
+  const dir = path.join(P.logs, 'orphan_pieces', safe(segmentId));
+  await fsp.mkdir(dir, { recursive: true });
+  const info = path.join(dir, 'info.json');
+  if (!fs.existsSync(info)) {
+    await writeFileAtomic(info, JSON.stringify({ segmentId, teacherId, why, firstPieceAt: new Date().toISOString() }, null, 2));
+    log(`ORPHAN pieces of lesson ${segmentId} from ${teacherId} (${why}): kept in system_logs/orphan_pieces`);
+  }
+  await writeFileAtomic(path.join(dir, `${String(seq).padStart(6, '0')}.piece`), buf);
+}
+
+// Forget closed lessons after 14 days
+export async function pruneClosed(maxAgeMs = 14 * 86400e3) {
+  let n = 0;
+  for (const [id, s] of closed) if (Date.now() - Math.max(s.closedAt, s.lastChunkAt) > maxAgeMs) { closed.delete(id); n++; }
+  if (n) await saveClosed();
 }
 
 export async function walk(dir, test = (n) => /\.webm(\.part)?$/.test(n)) {
@@ -168,12 +324,14 @@ export async function moveToTrash(abs, why = 'DELETE') {
   let dest = path.join(P.trash, rel);
   if (fs.existsSync(dest)) dest = dest.replace(/(\.webm(\.part)?)$/, `_deleted-${Date.now()}$1`);
   await fsp.mkdir(path.dirname(dest), { recursive: true });
-  await fsp.rename(abs, dest);
+  await renameRetry(abs, dest);
   const meta = abs.replace(/\.webm(\.part)?$/, '.json');
   if (fs.existsSync(meta)) await fsp.rename(meta, dest.replace(/\.webm(\.part)?$/, '.json'));
-  for (const [id, s] of segments) if (path.join(P.rec, s.rel, s.file + '.part') === abs) segments.delete(id);
-  saveSegments();
+  for (const [id, s] of segments) if (partPath(s) === abs) segments.delete(id);
+  for (const [id, s] of closed) if (finalPath(s) === abs) closed.delete(id);
+  await saveSegments();
+  await saveClosed();
   hidden.delete(toPosix(rel).replace(/\.part$/, ''));
-  saveHidden();
+  await saveHidden();
   log(`${why} ${toPosix(rel)} → trash`);
 }

@@ -71,9 +71,9 @@ If a blue window "Windows protected your PC" appears: click <b>More info</b> →
 <h3>Replace the admin laptop</h3>
 <ol class="steps">
 <li><b>On the new laptop</b>Install Taleem Lens (do not run the setup yet: close the window).</li>
-<li><b>Copy the settings</b>Copy the old <code>C:\TaleemLens\data</code> folder to the new laptop. If the old laptop is dead, a copy is on the recordings drive: <code>EDUCATION_SERVER\system_logs\config_backup</code> (copy <code>settings.json</code> and <code>certs</code> into <code>C:\TaleemLens\data</code>).</li>
+<li><b>Copy the settings</b>Copy the old <code>C:\TaleemLens\data</code> folder to the new laptop. If the old laptop is dead, a copy of the settings is on the recordings drive: copy <code>EDUCATION_SERVER\system_logs\config_backup\settings.json</code> into <code>C:\TaleemLens\data</code>. For security this copy has no private keys: everyone signs in again, and each Chromebook installs the new school certificate once (System → Connect a Chromebook).</li>
 <li><b>Plug in the recordings drive</b>Use the same drive letter, or change the folder in <b>Settings → Storage &amp; backup</b>.</li>
-<li><b>Restart the laptop</b>Everything works as before; the Chromebooks keep their certificate.</li>
+<li><b>Restart the laptop</b>Everything works as before. The Chromebooks keep their certificate only if you copied the whole old <code>data</code> folder.</li>
 </ol>
 <h3>Uninstall</h3>
 <p>Double-click <code>C:\TaleemLens\UNINSTALL.bat</code>. The recordings and the settings are kept.</p>

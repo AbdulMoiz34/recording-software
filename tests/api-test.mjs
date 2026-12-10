@@ -14,24 +14,40 @@ const B = `http://localhost:${PORT}`;
 // TL_SERVER=…/release/TaleemLens-x/app/server/index.js tests the packaged version
 const SERVER = process.env.TL_SERVER || path.join(ROOT, 'server', 'index.js');
 console.log('Testing ' + SERVER + ' with Node ' + process.version);
-const srv = spawn(process.execPath, [SERVER], {
-  env: { ...process.env, TALEEM_DATA: path.join(TMP, 'data'), PORT: String(PORT), HTTPS_PORT: String(PORT + 400) },
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
 let out = '';
-srv.stdout.on('data', (d) => { out += d; });
-srv.stderr.on('data', (d) => { out += d; });
+let srv;
+function startServer() {
+  srv = spawn(process.execPath, [SERVER], {
+    env: { ...process.env, TALEEM_DATA: path.join(TMP, 'data'), PORT: String(PORT), HTTPS_PORT: String(PORT + 400) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  srv.stdout.on('data', (d) => { out += d; });
+  srv.stderr.on('data', (d) => { out += d; });
+}
+startServer();
+// Pulls the plug: no clean shutdown, like a power cut
+async function powerCut() {
+  const done = new Promise((r) => srv.once('exit', r));
+  srv.kill('SIGKILL');
+  await done;
+  startServer();
+  await waitUp();
+}
 
 let pass = 0, fail = 0;
 const ok = (cond, label) => { if (cond) { pass++; console.log('  ok   ' + label); } else { fail++; console.log('  FAIL ' + label); } };
 
 function client() {
   let cookie = '';
-  return async (method, url, body, raw) => {
-    const r = await fetch(B + url, {
-      method, headers: { ...(raw ? { 'Content-Type': 'application/octet-stream' } : body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) },
-      body: raw || (body ? JSON.stringify(body) : undefined),
-    });
+  return async (method, url, body, raw, extra = {}) => {
+    let r;
+    try {
+      r = await fetch(B + url, {
+        method, headers: { ...(raw ? { 'Content-Type': 'application/octet-stream' } : body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { cookie } : {}), ...extra },
+        body: raw || (body ? JSON.stringify(body) : undefined),
+        signal: AbortSignal.timeout(10000), // a request that hangs is a failure, not a frozen test
+      });
+    } catch (e) { return { status: e.name === 'TimeoutError' ? 'no answer (hung)' : 'error', data: null }; }
     const set = r.headers.getSetCookie?.() || [];
     for (const c of set) {
       const [kv] = c.split(';');
@@ -80,7 +96,8 @@ try {
   r = await teacher('POST', '/api/teacher/login', { teacherId: pins[0].id, pin: pins[0].pin === '0000' ? '1111' : '0000' });
   ok(r.status === 401, 'wrong code refused');
   r = await teacher('POST', '/api/teacher/login', { teacherId: pins[0].id, pin: pins[0].pin });
-  ok(r.status === 200, 'right code accepted');
+  ok(r.status === 200 && r.data.teacher.uploadToken, 'right code accepted, upload token given');
+  const tokenA = r.data.teacher.uploadToken;
   r = await teacher('POST', '/api/segments', { segmentId: 's1', sessionId: 'x', subject: 'Computer Science', className: 'Class 6A', startedAt: Date.now() });
   ok(r.status === 200 && r.data.path.includes('/Teacher_001/Computer_Science/Class_6A/'), 'file goes into the teacher/subject/class tree');
   const chunk = Buffer.alloc(50_000, 7);
@@ -109,6 +126,72 @@ try {
   ok(r.data[0].hidden === true, 'hide works');
   r = await admin('POST', '/api/recordings/delete', { path: 'recordings/../../data/settings.json' });
   ok(r.status === 404, 'cannot delete outside the recordings folder');
+
+  console.log('Critical fixes');
+  const up = (tok) => ({ 'X-Upload-Token': tok });
+  const lessonFile = (p) => path.join(STORE, p);
+  // 1. a bad start time from a Chromebook no longer hangs the request
+  r = await teacher('POST', '/api/segments', { segmentId: 'bad-time', subject: 'Mathematics', className: 'Class 6A', startedAt: 'garbage' });
+  ok(r.status === 200 && r.data.path.includes(String(new Date().getFullYear())), 'invalid start time answered (server time used)');
+  // 2. the same piece sent twice at once is written once
+  r = await teacher('POST', '/api/segments', { segmentId: 'race', subject: 'Mathematics', className: 'Class 6A', startedAt: Date.now() });
+  const racePath = r.data.path;
+  const big = Buffer.alloc(2_000_000, 3);
+  await Promise.all([teacher('POST', '/api/segments/race/chunks/0', null, big), teacher('POST', '/api/segments/race/chunks/0', null, big)]);
+  ok(fs.statSync(lessonFile(racePath) + '.part').size === 2_000_000, 'same piece sent twice at once is written once');
+  // 3. drive unplugged: a quick 503 (the Chromebook keeps the piece), then it works again
+  fs.renameSync(path.join(STORE, 'recordings'), path.join(STORE, 'unplugged'));
+  r = await teacher('POST', '/api/segments/race/chunks/1', null, Buffer.alloc(10, 1));
+  ok(r.status === 503, 'drive unplugged: clear 503, no hanging request');
+  fs.renameSync(path.join(STORE, 'unplugged'), path.join(STORE, 'recordings'));
+  r = await teacher('POST', '/api/segments/race/chunks/1', null, Buffer.alloc(10, 1));
+  ok(r.status === 200 && r.data.bytes === 2_000_010, 'drive back: the same piece is accepted');
+  // 4. a lesson closed after an interruption still receives its late pieces
+  r = await teacher('POST', '/api/segments', { segmentId: 'late', subject: 'Mathematics', className: 'Class 6A', startedAt: Date.now() });
+  const latePath = r.data.path;
+  await teacher('POST', '/api/segments/late/chunks/0', null, chunk);
+  await teacher('POST', '/api/segments/late/finish', { durationSec: null }); // what the automatic close does
+  r = await teacher('POST', '/api/segments/late/chunks/1', null, chunk);
+  const lateMeta = JSON.parse(fs.readFileSync(lessonFile(latePath).replace(/\.webm$/, '.json'), 'utf8'));
+  ok(r.status === 200 && fs.statSync(lessonFile(latePath)).size === 100_000 && lateMeta.bytes === 100_000, 'late piece added to the closed lesson (file and details)');
+  r = await teacher('POST', '/api/segments/late/finish', { durationSec: 10 });
+  ok(JSON.parse(fs.readFileSync(lessonFile(latePath).replace(/\.webm$/, '.json'), 'utf8')).durationSec === 10, 'teacher\'s own finish arriving later wins');
+  // 5. a piece for an unknown lesson is kept, not thrown away
+  r = await teacher('POST', '/api/segments/never-created/chunks/0', null, chunk);
+  ok(r.data?.orphaned === true && fs.existsSync(path.join(STORE, 'system_logs', 'orphan_pieces', 'never-created', '000000.piece')), 'unknown lesson: piece kept in orphan_pieces');
+  // 6. shared Chromebook: Teacher B signed in, Teacher A's waiting pieces still go to Teacher A
+  const deviceB = client();
+  await deviceB('POST', '/api/teacher/login', { teacherId: pins[1].id, pin: pins[1].pin });
+  r = await deviceB('POST', '/api/segments', { segmentId: 'shared', subject: 'Mathematics', className: 'Class 6A', startedAt: Date.now() }, null, up(tokenA));
+  ok(r.status === 200 && r.data.path.includes('/Teacher_001/'), 'shared Chromebook: A\'s lesson filed under A, not B');
+  r = await deviceB('POST', '/api/segments/shared/chunks/0', null, chunk, up(tokenA));
+  ok(r.status === 200 && r.data.bytes === 50_000, 'shared Chromebook: A\'s piece accepted with A\'s token');
+  r = await deviceB('POST', '/api/segments/shared/chunks/1', null, chunk);
+  ok(r.data?.orphaned === true, 'B\'s session alone cannot write into A\'s lesson (kept aside)');
+  r = await client()('POST', '/api/segments/shared/chunks/1', null, chunk, up(tokenA));
+  ok(r.status === 200, 'after A signed out, A\'s token still sends A\'s pieces');
+  r = await client()('POST', '/api/segments/shared/chunks/2', null, chunk, up(tokenA.slice(0, -2) + 'xx'));
+  ok(r.status === 401, 'forged token refused');
+  // 7. power cut after a piece was written but before it was confirmed
+  r = await teacher('POST', '/api/segments', { segmentId: 'power', subject: 'Mathematics', className: 'Class 6A', startedAt: Date.now() });
+  const powerPart = lessonFile(r.data.path) + '.part';
+  await teacher('POST', '/api/segments/power/chunks/0', null, chunk);
+  fs.appendFileSync(powerPart, Buffer.alloc(7_000, 9)); // half-written next piece
+  await powerCut();
+  ok(fs.statSync(powerPart).size === 50_000, 'after a power cut the unconfirmed bytes are removed');
+  r = await teacher('POST', '/api/segments/power/chunks/1', null, chunk);
+  ok(r.status === 200 && fs.statSync(powerPart).size === 100_000, 'after a power cut the lesson continues');
+  r = await teacher('POST', '/api/segments/late/chunks/2', null, chunk);
+  ok(r.status === 200 && !r.data.orphaned, 'closed lessons are remembered after a restart');
+  // 8. the laptop starts while the drive is unplugged: the server still starts, then picks the drive up
+  fs.renameSync(STORE, STORE + '-unplugged');
+  await powerCut();
+  r = await teacher('POST', '/api/segments/power/chunks/2', null, chunk);
+  ok(r.status === 503, 'started without the drive: server up, pieces wait (503)');
+  fs.renameSync(STORE + '-unplugged', STORE);
+  await new Promise((res) => setTimeout(res, 5200));
+  r = await teacher('POST', '/api/segments/power/chunks/2', null, chunk);
+  ok(r.status === 200 && r.data.bytes === 150_000, 'drive plugged in later: recording continues where it stopped');
 
   console.log('Settings');
   r = await admin('POST', '/api/teachers', { name: 'Fatima Malik' });
@@ -150,7 +233,7 @@ try {
   fail++;
   console.log('CRASH', e);
 } finally {
-  srv.kill();
+  srv?.kill();
   console.log(`\n${pass} passed, ${fail} failed`);
   if (fail) console.log('\nServer output:\n' + out);
   fs.rmSync(TMP, { recursive: true, force: true });

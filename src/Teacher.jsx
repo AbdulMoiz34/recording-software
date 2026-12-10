@@ -159,6 +159,7 @@ export default function Teacher({ teacher, onSignOut, onStatus }) {
     setSegInfo({ index, path: '', startedAt });
     c.uploader.push({
       type: 'create',
+      auth: teacher.uploadToken,
       body: { segmentId, sessionId: c.sessionId, subject: form.subject, className: form.className, startedAt },
       onDone: (d) => setSegInfo((s) => (s.index === index ? { ...s, path: d.path } : s)),
     });
@@ -166,13 +167,13 @@ export default function Teacher({ teacher, onSignOut, onStatus }) {
     let seq = 0;
     rec.ondataavailable = (e) => {
       if (seq === 0) clog('info', `file #${index}: first piece ${e.data.size} bytes`);
-      if (e.data.size) c.uploader.push({ type: 'chunk', segmentId, seq: seq++, blob: e.data });
+      if (e.data.size) c.uploader.push({ type: 'chunk', segmentId, seq: seq++, blob: e.data, auth: teacher.uploadToken });
     };
     const stopped = new Promise((res) => {
       rec.onstop = () => {
         const durationSec = (Date.now() - startedAt) / 1000;
         c.uploader.push({
-          type: 'finish', segmentId, durationSec,
+          type: 'finish', segmentId, durationSec, auth: teacher.uploadToken,
           onDone: (d) => d.path && setSaved((l) => [{ path: d.path, durationSec }, ...l]),
         });
         res();
@@ -230,6 +231,7 @@ export default function Teacher({ teacher, onSignOut, onStatus }) {
       {error && <div className="alert error"><Icon name="x" />{error}</div>}
       {warn && <div className="alert warn"><Icon name="mic" />{warn}</div>}
       {net.authLost && <div className="alert warn"><Icon name="shield" />You were signed out. {net.queued} piece(s) are kept safely on this device: sign in again to send them.</div>}
+      {!net.authLost && !net.online && net.lastError && net.queued > 0 && <div className="alert warn"><Icon name="wifiOff" />Not sent yet ({net.lastError}). {net.queued} piece(s) are kept safely on this device and will be sent automatically.</div>}
       {restored > 0 && !busy && (net.queued > 0
         ? <div className="alert info"><Icon name="wifi" />Sending {net.queued} piece(s) of an earlier lesson that was interrupted…</div>
         : <div className="alert ok"><Icon name="checkCircle" />The earlier interrupted lesson was saved on the server.</div>)}

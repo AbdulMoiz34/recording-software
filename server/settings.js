@@ -40,7 +40,8 @@ export const get = () => settings;
 export function save() {
   // write to a temp file first: a power cut never leaves a half-written settings file
   const tmp = FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(settings, null, 2));
+  const fd = fs.openSync(tmp, 'w');
+  try { fs.writeSync(fd, JSON.stringify(settings, null, 2)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   fs.renameSync(tmp, FILE);
 }
 
@@ -95,14 +96,15 @@ function sign(payload) {
   const sig = crypto.createHmac('sha256', settings.secret).update(body).digest('base64url');
   return `${body}.${sig}`;
 }
-function unsign(token) {
+function unsign(token, allowExpired = false) {
   const [body, sig] = String(token || '').split('.');
   if (!body || !sig) return null;
   const want = crypto.createHmac('sha256', settings.secret).update(body).digest('base64url');
   if (sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
   try {
     const p = JSON.parse(Buffer.from(body, 'base64url').toString());
-    return p.exp > Date.now() ? p : null;
+    if (p.exp > Date.now()) return p;
+    return allowExpired ? { ...p, expired: true } : null;
   } catch { return null; }
 }
 
@@ -150,3 +152,22 @@ export function failed(key) {
   attempts.set(key, a);
 }
 export const succeeded = (key) => attempts.delete(key);
+
+// ---- upload token: lets a Chromebook send a lesson's pieces later, whoever is signed in then ----
+// Given at sign-in and kept with every queued piece. Pieces of Teacher A's interrupted lesson
+// still go into Teacher A's file when Teacher B signs in on the same Chromebook.
+export const uploadToken = (teacherId) => sign({ k: 'up', id: teacherId, exp: Date.now() + 30 * DAYS });
+
+// Who is sending this recording request? The upload token wins over the session cookie.
+export function uploader(req) {
+  const token = req.headers['x-upload-token'];
+  if (!token) return currentTeacher(req);
+  const p = unsign(token, true);
+  if (p?.k !== 'up') return null;
+  // a teacher disabled after recording: their last pieces still arrive
+  const t = settings.teachers.find((x) => x.id === p.id);
+  if (!t) return null;
+  // an expired token only counts if that same teacher is signed in again
+  if (p.expired && currentTeacher(req)?.id !== t.id) return null;
+  return t;
+}

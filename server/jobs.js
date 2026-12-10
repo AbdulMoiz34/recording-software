@@ -74,31 +74,32 @@ export async function runRetention() {
   status.retention = { ...status.retention, moved, purged };
 }
 
-// A teacher closed the tab or the laptop died: close files that got nothing for 2 hours
+// A teacher closed the tab or the laptop died: close files that got nothing for 2 hours.
+// Closing is not the end: if the Chromebook comes back later, its pieces are still added.
 export async function closeStaleSegments() {
-  if (!st.P) return;
+  if (!st.P || !st.available) return;
   for (const seg of [...st.segments.values()]) {
     if (Date.now() - seg.lastChunkAt > 2 * 3600e3) {
-      if (seg.bytes > 0) await st.finishSegment(seg, null, 'interrupted (closed automatically)');
-      else {
-        const part = path.join(st.P.rec, seg.rel, seg.file + '.part');
-        await fsp.unlink(part).catch(() => {});
-        st.segments.delete(seg.id);
-        st.saveSegments();
-      }
+      await st.finishSegment(seg, null, 'interrupted (closed automatically)');
     }
   }
+  await st.pruneClosed();
 }
 
-// A copy of the settings and certificates on the recordings drive:
-// if the admin laptop dies, plug the drive into a new laptop and restore them.
+// A copy of the settings on the recordings drive: if the admin laptop dies, plug the drive into a
+// new laptop and restore it. The copy leaves out what would let a thief act as the school:
+// the session secret and the private keys. (Restoring = everyone signs in again, and the
+// Chromebooks install the new certificate once.)
 export async function saveConfigCopy() {
-  if (!st.P || !S.get().configured) return;
+  if (!st.P || !st.available || !S.get().configured) return;
   const dest = path.join(st.P.logs, 'config_backup');
-  await fsp.mkdir(dest, { recursive: true });
-  await fsp.copyFile(S.SETTINGS_FILE, path.join(dest, 'settings.json'));
-  const certs = path.join(S.DATA_DIR, 'certs');
-  if (fs.existsSync(certs)) await fsp.cp(certs, path.join(dest, 'certs'), { recursive: true });
+  await fsp.mkdir(path.join(dest, 'certs'), { recursive: true });
+  const { secret, ...safeSettings } = S.get();
+  await st.writeFileAtomic(path.join(dest, 'settings.json'), JSON.stringify(safeSettings, null, 2));
+  const ca = path.join(S.DATA_DIR, 'certs', 'ca.crt');
+  if (fs.existsSync(ca)) await fsp.copyFile(ca, path.join(dest, 'certs', 'ca.crt'));
+  // copies made by version 1.0.0 contained the private keys: remove them
+  for (const f of ['ca.key', 'server.key', 'server.crt', 'server.json']) await fsp.rm(path.join(dest, 'certs', f), { force: true });
 }
 
 export function startJobs() {
