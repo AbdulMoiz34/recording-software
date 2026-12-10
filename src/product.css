@@ -169,3 +169,8 @@
   .role-grid { grid-template-columns: 1fr; }
   .setup-card { padding: 22px; }
 }
+
+/* lesson list: one page at a time */
+.pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 4px 2px; }
+.pager span { margin-right: auto; }
+.library .card-head .btn.sm { margin-left: auto; margin-right: 8px; }

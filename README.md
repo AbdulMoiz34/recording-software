@@ -12,7 +12,7 @@ Everything runs on the school network, without internet. The school configures t
 
 ## Run it locally
 
-Requires Node.js 20+ (developed with Node 24).
+Requires Node.js 22.13+ (developed with Node 24): the lesson index uses Node's built-in SQLite.
 
 ```bash
 npm install
@@ -38,7 +38,8 @@ Bump `version` in `package.json` before packaging a new release. Installing a ne
 |------|------|
 | `server/index.js` | HTTP + HTTPS server, all API routes |
 | `server/settings.js` | `data/settings.json`, password/PIN hashing (scrypt), signed session cookies, brute-force lock |
-| `server/store.js` | recordings folder, segments (one file per N minutes), hide / trash |
+| `server/store.js` | recordings folder, lessons (one file per N minutes), hide / trash, index sync with the drive |
+| `server/db.js` | lesson index `system_logs/index.db` (SQLite): rebuilt from the files if lost or damaged |
 | `server/jobs.js` | backup copy to a second drive, automatic clean-up, closing interrupted files, settings copy to the drive |
 | `server/certs.js` | local certificate authority + server certificate for the LAN IP (Chrome needs HTTPS for screen capture) |
 | `server/reset-admin.js` | recovery tool used by `RESET-ADMIN.bat` |

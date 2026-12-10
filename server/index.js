@@ -1,6 +1,7 @@
 // Taleem Lens — classroom recording server.
 // Runs on the school's admin laptop. Teachers' Chromebooks send their lesson
 // recordings here; they are filed in EDUCATION_SERVER on the chosen drive.
+import './quiet.js'; // first: Node version check
 import express from 'express';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -173,99 +174,88 @@ app.get('/api/teacher/me', needTeacher, (req, res) => res.json({ id: req.teacher
 app.post('/api/segments', needUploader, needStorage, async (req, res) => {
   const { segmentId, subject, className, sessionId, startedAt } = req.body || {};
   if (!segmentId || !subject || !className) return err(res, 400, 'missing fields');
-  const known = st.findSegment(String(segmentId));
-  if (known) return res.json({ segmentId, path: st.toPosix(path.join('recordings', known.rel, known.file)), nextSeq: known.nextSeq });
-
-  const t = req.teacher;
+  const known = st.findLesson(String(segmentId));
+  if (known) return res.json({ segmentId, path: 'recordings/' + known.relPath, nextSeq: known.nextSeq });
   // The Chromebook's start time files the lesson (it may be sent hours later); refuse nonsense
   const when = Number.isFinite(Number(startedAt)) ? Number(startedAt) : Date.parse(startedAt);
   const plausible = Number.isFinite(when) && when > Date.now() - 30 * 86400e3 && when < Date.now() + 10 * 60e3;
-  const now = new Date(plausible ? when : Date.now());
-  const date = `${now.getFullYear()}-${st.pad(now.getMonth() + 1)}-${st.pad(now.getDate())}`;
-  const rel = path.join(String(now.getFullYear()), st.MONTHS[now.getMonth()], st.safe(t.id), st.safe(subject), st.safe(className), date);
-  const dir = path.join(st.P.rec, rel);
-  await fsp.mkdir(dir, { recursive: true });
-  const nums = [...(await fsp.readdir(dir)), ...(await fsp.readdir(path.join(st.P.trash, rel)).catch(() => []))]
-    .filter((f) => /^lesson_\d+/.test(f)).map((f) => Number(f.match(/\d+/)[0]));
-  let n = (nums.length ? Math.max(...nums) : 0) + 1;
-  let file;
-  // 'wx' = create only if new: two lessons started at the same moment never share a file
-  for (;; n++) {
-    file = `lesson_${st.pad(n, 3)}.webm`;
-    if (fs.existsSync(path.join(dir, file))) continue;
-    try { await fsp.writeFile(path.join(dir, file + '.part'), '', { flag: 'wx' }); break; } catch (e) { if (e.code !== 'EEXIST') throw e; }
-  }
-
-  const seg = { id: String(segmentId), sessionId, rel, file, nextSeq: 0, bytes: 0, teacherId: t.id, teacherName: t.name, subject, className, startedAt: now.toISOString(), lastChunkAt: Date.now() };
-  st.segments.set(seg.id, seg);
-  await st.saveSegments();
-  st.log(`START ${t.name} · ${subject} · ${className} → ${st.toPosix(path.join(rel, file))}`);
-  res.json({ segmentId, path: st.toPosix(path.join('recordings', rel, file)), nextSeq: 0 });
+  const l = await st.createLesson({ id: String(segmentId), sessionId, teacher: req.teacher, subject: String(subject), className: String(className), when: new Date(plausible ? when : Date.now()) });
+  res.json({ segmentId, path: 'recordings/' + l.relPath, nextSeq: 0 });
 });
 
 app.post('/api/segments/:id/chunks/:seq', needUploader, needStorage, express.raw({ type: '*/*', limit: '100mb' }), async (req, res) => {
   const seq = Number(req.params.seq);
   if (!Number.isInteger(seq) || seq < 0) return err(res, 400, 'bad piece number');
   if (!Buffer.isBuffer(req.body) || !req.body.length) return err(res, 400, 'empty piece');
-  const seg = st.findSegment(req.params.id);
+  const l = st.findLesson(req.params.id);
+  const r = l && l.teacherId === req.teacher.id ? await st.addChunk(l.id, seq, req.body) : { unknown: true };
   // A piece that cannot be placed is kept aside, never thrown away
-  if (!seg || seg.teacherId !== req.teacher.id) {
-    await st.saveOrphan(req.params.id, seq, req.body, req.teacher.id, seg ? `lesson belongs to ${seg.teacherId}` : 'unknown lesson');
+  if (r.unknown) {
+    await st.saveOrphan(req.params.id, seq, req.body, req.teacher.id, !l ? 'unknown lesson' : l.teacherId !== req.teacher.id ? `lesson belongs to ${l.teacherId}` : 'piece count unknown (index rebuilt)');
     return res.json({ ok: true, orphaned: true });
   }
-  const r = await st.addChunk(seg, seq, req.body);
   if (r.outOfOrder) return res.status(409).json({ error: 'out of order', expected: r.expected });
   res.json({ ok: true, ...r });
 });
 
 app.post('/api/segments/:id/finish', needUploader, needStorage, async (req, res) => {
-  const seg = st.findSegment(req.params.id);
-  if (!seg) return res.json({ ok: true, alreadyFinished: true });
-  if (seg.teacherId !== req.teacher.id) { st.log(`IGNORED finish of ${req.params.id} sent by ${req.teacher.id}`); return res.json({ ok: true, ignored: true }); }
+  const l = st.findLesson(req.params.id);
+  if (!l) return res.json({ ok: true, alreadyFinished: true });
+  if (l.teacherId !== req.teacher.id) { st.log(`IGNORED finish of ${req.params.id} sent by ${req.teacher.id}`); return res.json({ ok: true, ignored: true }); }
   // durationSec is null when the page closed the file after a crash: computed from the pieces' times
   const d = req.body?.durationSec;
-  res.json({ ok: true, path: await st.finishSegment(seg, d == null ? null : Number(d) || 0, d == null ? 'recovered after an interruption' : '') });
+  res.json({ ok: true, path: await st.finishLesson(l.id, d == null ? null : Number(d) || 0, d == null ? 'recovered after an interruption' : '') });
 });
 
 // =====================================================================
 // Dashboard (admins)
 // =====================================================================
-app.get('/api/recordings', needAdmin, async (_req, res) => res.json(await st.listRecordings()));
-
-app.get('/api/live', needAdmin, (_req, res) => {
-  const now = Date.now();
-  res.json([...st.segments.values()].filter(st.isLive).map((s) => ({
-    teacherName: s.teacherName, subject: s.subject, className: s.className,
-    path: st.toPosix(path.join('recordings', s.rel, s.file)), bytes: s.bytes, startedAt: s.startedAt,
-    secondsSinceLastChunk: Math.round((now - s.lastChunkAt) / 1000),
-  })));
+// One page of lessons, filtered by the server: ?limit=50&offset=0&q=&subject=&className=&date=&hidden=visible|all|only
+app.get('/api/recordings', needAdmin, (req, res) => {
+  const q = req.query;
+  const str = (v) => (typeof v === 'string' ? v.slice(0, 200) : '');
+  const limit = Math.max(1, Math.min(500, Number(q.limit) || 50));
+  const offset = Math.max(0, Number(q.offset) || 0);
+  const hidden = ['visible', 'all', 'only'].includes(q.hidden) ? q.hidden : 'visible';
+  res.json(st.listLessons({ q: str(q.q), subject: str(q.subject), className: str(q.className), date: str(q.date), teacherId: str(q.teacherId), hidden }, limit, offset));
 });
 
+// Compare the index with the drive now (files moved or deleted by hand in File Explorer)
+app.post('/api/recordings/rescan', needAdmin, needStorage, async (req, res) => {
+  const r = await st.syncIndex(`requested by ${req.admin.username}`);
+  res.json({ ok: true, ...r });
+});
+
+const liveView = (l) => ({
+  teacherName: l.teacherName, subject: l.subject, className: l.className, path: 'recordings/' + l.relPath + '.part',
+  bytes: l.bytes, startedAt: l.startedAt, secondsSinceLastChunk: Math.round((Date.now() - l.lastChunkAt) / 1000),
+});
+app.get('/api/live', needAdmin, (_req, res) => res.json(st.liveLessons().map(liveView)));
+
 app.get('/api/storage', needAdmin, async (_req, res) => {
-  const items = await st.listRecordings();
-  const used = items.reduce((a, r) => a + r.bytes, 0);
-  const timed = items.filter((r) => r.durationSec > 5);
-  const timedBytes = timed.reduce((a, r) => a + r.bytes, 0);
-  const timedSec = timed.reduce((a, r) => a + r.durationSec, 0);
+  const s = st.stats() || { count: 0, used: 0, teachers: 0, timedSec: 0, timedBytes: 0 };
   let free = null, total = null;
-  try { const s = await fsp.statfs(st.P.root); free = s.bavail * s.bsize; total = s.blocks * s.bsize; } catch {}
-  res.json({ root: st.P.root, used, count: items.length, freeOnDisk: free, capacity: total, recordedHours: timedSec / 3600, bytesPerHour: timedSec ? (timedBytes / timedSec) * 3600 : null });
+  try { const d = await fsp.statfs(st.P.root); free = d.bavail * d.bsize; total = d.blocks * d.bsize; } catch {}
+  res.json({
+    root: st.P.root, used: s.used, count: s.count, teachers: s.teachers, freeOnDisk: free, capacity: total,
+    recordedHours: s.timedSec / 3600, bytesPerHour: s.timedSec ? (s.timedBytes / s.timedSec) * 3600 : null,
+    driveMissing: !st.available, indexing: st.indexing,
+  });
 });
 
 app.post('/api/recordings/hide', needAdmin, async (req, res) => {
   const abs = st.resolveRecording(req.body?.path);
   if (!abs) return err(res, 404, 'not found');
-  const key = st.toPosix(path.relative(st.P.rec, abs)).replace(/\.part$/, '');
-  if (req.body?.hidden === false) st.hidden.delete(key); else st.hidden.add(key);
-  await st.saveHidden();
-  st.log(`${req.body?.hidden === false ? 'SHOW' : 'HIDE'} ${key} (by ${req.admin.username})`);
+  const hide = req.body?.hidden !== false;
+  if (!(await st.setHidden(abs, hide))) return err(res, 404, 'not found');
+  st.log(`${hide ? 'HIDE' : 'SHOW'} ${req.body.path} (by ${req.admin.username})`);
   res.json({ ok: true });
 });
 
 app.post('/api/recordings/delete', needAdmin, async (req, res) => {
   const abs = st.resolveRecording(req.body?.path);
   if (!abs) return err(res, 404, 'not found');
-  if ([...st.segments.values()].some((s) => path.join(st.P.rec, s.rel, s.file + '.part') === abs && st.isLive(s))) return err(res, 409, 'This lesson is being recorded right now.');
+  if (st.liveLessons().some((l) => st.partPath(l) === abs)) return err(res, 409, 'This lesson is being recorded right now.');
   await st.moveToTrash(abs, `DELETE (by ${req.admin.username})`);
   res.json({ ok: true });
 });
@@ -305,7 +295,7 @@ app.put('/api/settings/general', needAdmin, (req, res) => {
 
 app.put('/api/settings/storage', needAdmin, async (req, res) => {
   const target = String(req.body?.path || '').trim();
-  if ([...st.segments.values()].some(st.isLive)) return err(res, 409, 'A lesson is being recorded. Change the folder when nobody is recording.');
+  if (st.liveLessons().length) return err(res, 409, 'A lesson is being recorded. Change the folder when nobody is recording.');
   const check = await st.checkFolder(target, { create: true });
   if (!check.ok) return err(res, 400, check.error);
   const before = st.P.root;
@@ -358,7 +348,7 @@ app.post('/api/teachers/:id/reset-pin', needAdmin, (req, res) => {
   res.json({ id: t.id, name: t.name, pin });
 });
 app.delete('/api/teachers/:id', needAdmin, (req, res) => {
-  if ([...st.segments.values()].some((s) => s.teacherId === req.params.id && st.isLive(s))) return err(res, 409, 'This teacher is recording right now.');
+  if (st.liveLessons().some((l) => l.teacherId === req.params.id)) return err(res, 409, 'This teacher is recording right now.');
   S.update((s) => { s.teachers = s.teachers.filter((x) => x.id !== req.params.id); });
   st.log(`TEACHER removed: ${req.params.id} by ${req.admin.username} (recordings kept)`);
   res.json({ ok: true });
@@ -422,13 +412,14 @@ app.get('/api/network', needAdmin, (_req, res) => res.json(network()));
 app.get('/api/system', needAdmin, async (_req, res) => {
   let disk = null;
   try { const s = await fsp.statfs(st.P.root); disk = { free: s.bavail * s.bsize, total: s.blocks * s.bsize }; } catch {}
-  const items = await st.listRecordings();
+  const s = st.stats();
   res.json({
     version: VERSION, hostname: os.hostname(), uptimeSec: Math.round((Date.now() - STARTED) / 1000),
     storage: { path: st.P.root, ...disk }, backup: { ...cfg().backup, ...jobs.status.backup },
     retention: { ...cfg().retention, ...jobs.status.retention }, network: network(),
-    lastRecording: items.find((r) => r.status === 'saved')?.startedAt || null,
-    live: [...st.segments.values()].filter(st.isLive).length,
+    lastRecording: s?.lastSaved || null,
+    live: st.liveLessons().length,
+    index: { available: st.available, building: st.indexing, lastSync: st.lastSync() || null },
     dataFolder: S.DATA_DIR,
   });
 });
@@ -448,7 +439,10 @@ app.use((e, req, res, _next) => {
   if (e.type === 'entity.parse.failed') return err(res, 400, 'Invalid request.');
   if (e.type === 'entity.too.large') return err(res, 413, 'This piece is too large.');
   if (e.code === 'ENOSPC') { st.log(`DRIVE FULL ${req.method} ${req.path}`); return err(res, 507, 'The recordings drive is full. Your recording is kept on this device.'); }
-  if (DRIVE_ERRORS.has(e.code)) {
+  const sqlite = e.code === 'ERR_SQLITE_ERROR' ? e.errcode & 0xff : 0; // SQLite primary result code
+  if (sqlite === 13) { st.log(`DRIVE FULL (index) ${req.method} ${req.path}`); return err(res, 507, 'The recordings drive is full. Your recording is kept on this device.'); }
+  if (DRIVE_ERRORS.has(e.code) || sqlite === 10 || sqlite === 14) { // 10 I/O error, 14 cannot open
+    st.checkDrive();
     st.log(`STORAGE ERROR ${req.method} ${req.path}: ${e.code} ${e.message}`);
     return err(res, 503, 'The recordings drive is not available. Your recording is kept on this device.');
   }

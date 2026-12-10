@@ -117,13 +117,15 @@ try {
   r = await teacher('GET', '/api/recordings');
   ok(r.status === 401, 'teachers cannot list recordings');
   r = await admin('GET', '/api/recordings');
-  ok(r.data.length === 1 && r.data[0].subject === 'Computer Science', 'admin lists the recording');
-  const rec = r.data[0];
+  ok(r.data.total === 1 && r.data.items[0].subject === 'Computer Science', 'admin lists the recording');
+  const rec = r.data.items[0];
   const media = await fetch(B + rec.url);
   ok(media.status === 401, 'videos are protected without admin sign-in');
   r = await admin('POST', '/api/recordings/hide', { path: rec.path, hidden: true });
   r = await admin('GET', '/api/recordings');
-  ok(r.data[0].hidden === true, 'hide works');
+  ok(r.data.total === 0 && r.data.hiddenCount === 1, 'hidden lesson left out of the list');
+  r = await admin('GET', '/api/recordings?hidden=all');
+  ok(r.data.items[0].hidden === true, 'hide works (shown with hidden=all)');
   r = await admin('POST', '/api/recordings/delete', { path: 'recordings/../../data/settings.json' });
   ok(r.status === 404, 'cannot delete outside the recordings folder');
 
@@ -161,10 +163,10 @@ try {
   const emptyName = r.data.path.split('/').pop();
   await teacher('POST', '/api/segments/empty/finish', { durationSec: null });
   r = await admin('GET', '/api/recordings');
-  ok(!r.data.some((x) => x.file === emptyName && x.path.includes('Mathematics')), 'empty closed lesson not listed');
+  ok(!r.data.items.some((x) => x.file === emptyName && x.path.includes('Mathematics')), 'empty closed lesson not listed');
   await teacher('POST', '/api/segments/empty/chunks/0', null, chunk);
   r = await admin('GET', '/api/recordings');
-  ok(r.data.some((x) => x.file === emptyName && x.bytes === 50_000), 'listed once its first late piece arrives');
+  ok(r.data.items.some((x) => x.file === emptyName && x.bytes === 50_000), 'listed once its first late piece arrives');
   // 5. a piece for an unknown lesson is kept, not thrown away
   r = await teacher('POST', '/api/segments/never-created/chunks/0', null, chunk);
   ok(r.data?.orphaned === true && fs.existsSync(path.join(STORE, 'system_logs', 'orphan_pieces', 'never-created', '000000.piece')), 'unknown lesson: piece kept in orphan_pieces');
@@ -229,6 +231,71 @@ try {
   ok(r.data.version && r.data.storage.path === STORE, 'system status');
   r = await admin('GET', '/api/settings');
   ok(!JSON.stringify(r.data).includes('scrypt') && !JSON.stringify(r.data).includes('secret'), 'settings never expose hashes or secret');
+
+  console.log('Lesson index');
+  const LOGS = path.join(STORE, 'system_logs');
+  const waitIndexed = async () => { for (let i = 0; i < 100; i++) { const x = await admin('GET', '/api/storage'); if (x.status === 200 && !x.data.indexing) return; await new Promise((res) => setTimeout(res, 100)); } };
+  for (const [id, subject] of [['ix1', 'Mathematics'], ['ix2', 'Urdu'], ['ix3', 'Urdu']]) {
+    await teacher('POST', '/api/segments', { segmentId: id, subject, className: 'Class 7B', startedAt: Date.now() });
+    await teacher('POST', `/api/segments/${id}/chunks/0`, null, chunk);
+    await teacher('POST', `/api/segments/${id}/finish`, { durationSec: 30 });
+  }
+  r = await admin('GET', '/api/recordings?limit=2');
+  const totalBefore = r.data.total;
+  ok(r.data.items.length === 2 && totalBefore > 2, 'one page at a time (limit), total counted by the server');
+  r = await admin('GET', '/api/recordings?limit=2&offset=2');
+  ok(r.data.items.length === 2 || totalBefore === 3, 'next page (offset)');
+  r = await admin('GET', '/api/recordings?subject=Urdu');
+  ok(r.data.total === 2 && r.data.items.every((x) => x.subject === 'Urdu'), 'filter by subject');
+  r = await admin('GET', '/api/recordings?q=ayesha&className=Class%207B');
+  ok(r.data.total === 3 && r.data.facets.subjects.includes('Urdu'), 'search a teacher + filter by class; filter choices given');
+
+  // Files changed by hand in File Explorer, then "Refresh"
+  r = await admin('GET', '/api/recordings?subject=Mathematics&className=Class%207B');
+  const ix1 = lessonFile(r.data.items[0].path);
+  const copyDir = path.join(STORE, 'recordings', '2026', 'December', 'Teacher_001', 'Mathematics', 'Class_9C', '2026-12-01');
+  fs.mkdirSync(copyDir, { recursive: true });
+  fs.copyFileSync(ix1, path.join(copyDir, 'lesson_001.webm'));
+  fs.copyFileSync(ix1.replace(/\.webm$/, '.json'), path.join(copyDir, 'lesson_001.json'));
+  r = await admin('GET', '/api/recordings?subject=Urdu');
+  const ix2 = lessonFile(r.data.items[0].path);
+  fs.unlinkSync(ix2);
+  r = await admin('POST', '/api/recordings/rescan');
+  ok(r.data.added === 1 && r.data.removed === 1, 'Refresh: a file copied in by hand is added, a file deleted by hand removed');
+  r = await admin('GET', '/api/recordings');
+  ok(r.data.total === totalBefore && r.data.items.some((x) => x.className === 'Class 7B' && x.path.includes('Class_9C')), 'dashboard shows the change');
+
+  // Index lost + version 1.x state files: rebuilt from the files, lessons continue
+  r = await teacher('POST', '/api/segments', { segmentId: 'mig', subject: 'Mathematics', className: 'Class 6A', startedAt: Date.now() });
+  const migPath = r.data.path;
+  await teacher('POST', '/api/segments/mig/chunks/0', null, chunk);
+  const migDirs = migPath.split('/').slice(1, -1);
+  r = await admin('GET', '/api/recordings?hidden=all');
+  const totalAll = r.data.total, hiddenBefore = r.data.items.filter((x) => x.hidden).length;
+  const toHide = r.data.items.find((x) => !x.hidden && x.status === 'saved');
+  srv.kill('SIGKILL'); await new Promise((res) => srv.once('exit', res));
+  for (const f of fs.readdirSync(LOGS)) if (f.startsWith('index.db')) fs.rmSync(path.join(LOGS, f));
+  fs.writeFileSync(path.join(LOGS, 'active_segments.json'), JSON.stringify([{ id: 'mig', rel: path.join(...migDirs), file: migPath.split('/').pop(), nextSeq: 1, bytes: 50_000, teacherId: 'Teacher_001', teacherName: 'Ayesha Khan', subject: 'Mathematics', className: 'Class 6A', startedAt: new Date().toISOString(), lastChunkAt: Date.now() }]));
+  fs.writeFileSync(path.join(LOGS, 'hidden.json'), JSON.stringify([toHide.path.replace(/^recordings\//, '')]));
+  startServer(); await waitUp(); await waitIndexed();
+  r = await admin('GET', '/api/recordings?hidden=all');
+  ok(r.data.total === totalAll, 'index deleted: every lesson found again from the files');
+  ok(r.data.items.filter((x) => x.hidden).length === hiddenBefore + 1, 'hidden lessons kept (from the files) and imported (version 1.x)');
+  r = await teacher('POST', '/api/segments/mig/chunks/1', null, chunk);
+  ok(r.status === 200 && r.data.bytes === 100_000, 'lesson in progress (version 1.x state) continues after the upgrade');
+  r = await teacher('POST', '/api/segments/late/chunks/3', null, chunk);
+  ok(r.status === 200 && !r.data.orphaned, 'closed lesson rebuilt from its details still takes late pieces');
+  ok(fs.existsSync(path.join(LOGS, 'active_segments.json.imported')) && fs.existsSync(path.join(LOGS, 'hidden.json.imported')), 'old state files kept as .imported');
+
+  // Index damaged (power cut on a cheap USB enclosure): set aside, rebuilt
+  srv.kill('SIGKILL'); await new Promise((res) => srv.once('exit', res));
+  for (const f of fs.readdirSync(LOGS)) if (f.startsWith('index.db-')) fs.rmSync(path.join(LOGS, f));
+  fs.writeFileSync(path.join(LOGS, 'index.db'), Buffer.alloc(8192, 0x5a));
+  startServer(); await waitUp(); await waitIndexed();
+  r = await admin('GET', '/api/recordings?hidden=all');
+  ok(r.data.total === totalAll && fs.readdirSync(LOGS).some((f) => f.startsWith('index.db.broken-')), 'damaged index set aside and rebuilt');
+  r = await admin('GET', '/api/system');
+  ok(r.data.index?.available === true && r.data.index.lastSync > 0, 'system page shows the index');
 
   console.log('Brute force');
   const bf = client();

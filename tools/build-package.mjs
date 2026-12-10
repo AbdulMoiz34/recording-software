@@ -15,6 +15,11 @@ const run = (cmd, cwd = ROOT) => execSync(cmd, { cwd, stdio: 'inherit' });
 const copy = (from, to) => fs.cpSync(path.join(ROOT, from), path.join(OUT, to), { recursive: true });
 const say = (m) => console.log(`\n> ${m}`);
 
+// The lesson index uses Node's built-in SQLite (node:sqlite, without a flag since 22.13).
+// The package ships THIS Node.js: build with a pinned LTS version (22.13+ or 24.x).
+const [maj, min] = process.versions.node.split('.').map(Number);
+if (maj < 22 || (maj === 22 && min < 13)) throw new Error(`Build with Node.js 22.13 or newer (this is ${process.version}).`);
+
 say(`Building ${NAME}`);
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.rmSync(ZIP, { force: true });
@@ -24,7 +29,7 @@ say('Web app (vite build)');
 run('npx vite build');
 
 say('Program files');
-for (const f of ['server/index.js', 'server/settings.js', 'server/store.js', 'server/jobs.js', 'server/certs.js', 'server/reset-admin.js']) copy(f, 'app/' + f);
+for (const f of ['server/index.js', 'server/quiet.js', 'server/db.js', 'server/settings.js', 'server/store.js', 'server/jobs.js', 'server/certs.js', 'server/reset-admin.js']) copy(f, 'app/' + f);
 copy('dist', 'app/dist');
 copy('docs', 'app/docs');
 copy('package.json', 'app/package.json');

@@ -3,12 +3,18 @@ import { createPortal } from 'react-dom';
 import Icon from './icons.jsx';
 import { mb, hms } from './format.js';
 import { initials, nice, tone } from './ui.js';
+import { get, post as apiPost } from './api.js';
 
 const DEFAULT_BPH = ((1_000_000 + 64_000) * 3600) / 8; // standard quality estimate, bytes per hour
+const PAGE = 50; // lessons per page: the server sends one page, never the whole list
+const EMPTY = { items: [], total: 0, hiddenCount: 0, facets: { subjects: [], classes: [], dates: [] } };
 
 export default function Admin() {
   const [storage, setStorage] = useState(null);
-  const [recs, setRecs] = useState([]);
+  const [data, setData] = useState(EMPTY);
+  const [page, setPage] = useState(0);
+  const [scanning, setScanning] = useState(false);
+  const query = useRef('');
   const [live, setLive] = useState([]);
   const [filter, setFilter] = useState({ q: '', subject: '', className: '', date: '' });
   const [view, setView] = useState('list');
@@ -20,13 +26,32 @@ export default function Admin() {
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
 
+  // The filters and the page are sent to the server, which answers with that page only.
+  // A signed-out admin (session ended) goes back to the sign-in screen (api.js), no crash.
   async function load() {
     try {
-      const [s, r, l] = await Promise.all(['/api/storage', '/api/recordings', '/api/live'].map((u) => fetch(u).then((x) => x.json())));
-      setStorage(s); setRecs(r); setLive(l); setOffline(false);
-    } catch { setOffline(true); }
+      const [s, r, l] = await Promise.all([get('/api/storage'), get('/api/recordings?' + query.current), get('/api/live')]);
+      setStorage(s); setData(r); setLive(l); setOffline(false);
+    } catch (e) { if (e.status !== 401) setOffline(true); }
   }
-  useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t); }, []);
+  useEffect(() => {
+    const p = new URLSearchParams({ limit: PAGE, offset: page * PAGE, hidden: showHidden ? 'all' : 'visible' });
+    for (const k of ['q', 'subject', 'className', 'date']) if (filter[k].trim()) p.set(k, filter[k].trim());
+    query.current = p.toString();
+    load();
+  }, [filter, page, showHidden]);
+  useEffect(() => { const t = setInterval(load, 3000); return () => clearInterval(t); }, []);
+  const setF = (f) => { setFilter(f); setPage(0); };
+
+  async function rescan() {
+    setScanning(true);
+    try {
+      const r = await apiPost('/api/recordings/rescan');
+      await load();
+      notify(r.files == null ? 'Nothing to check' : `${r.files} files checked · ${r.added} added · ${r.removed} removed`);
+    } catch (e) { notify('Could not check the drive: ' + e.message); }
+    setScanning(false);
+  }
 
   function notify(text, undo) {
     clearTimeout(toastTimer.current);
@@ -54,21 +79,17 @@ export default function Admin() {
     } catch (e) { notify('Could not delete: ' + e.message); }
   }
 
-  const opts = (k) => [...new Set(recs.map((x) => x[k]))].sort();
-  const q = filter.q.trim().toLowerCase();
-  const hiddenCount = recs.filter((x) => x.hidden).length;
-  const visible = recs.filter((x) => showHidden || !x.hidden);
-  const shown = visible.filter((x) => (!q || (x.teacherName + ' ' + x.teacherId).toLowerCase().includes(q))
-    && (!filter.subject || x.subject === filter.subject)
-    && (!filter.className || x.className === filter.className)
-    && (!filter.date || x.date === filter.date));
+  const opts = (k) => ({ subject: data.facets.subjects, className: data.facets.classes, date: data.facets.dates })[k] || [];
+  const hiddenCount = data.hiddenCount;
+  const shown = data.items;
+  const from = data.total ? page * PAGE + 1 : 0, to = Math.min(data.total, (page + 1) * PAGE);
 
   const bph = storage?.bytesPerHour || DEFAULT_BPH;
   const capHours = storage ? storage.capacity / bph : 0;
   const perDay = plan.teachers * plan.hours * bph;
   const days = storage ? (storage.capacity - storage.used) / perDay : 0;
   const usedPct = storage ? (storage.used / storage.capacity) * 100 : 0;
-  const teachersCount = new Set(recs.map((r) => r.teacherId)).size;
+  const teachersCount = storage?.teachers ?? '—';
 
   return (
     <div className="page">
@@ -84,6 +105,8 @@ export default function Admin() {
         </div>
       </header>
 
+      {storage?.driveMissing && <div className="alert error"><Icon name="drive" />The recordings drive is not connected to this laptop. Teachers' recordings wait on their Chromebooks until it is plugged in again.</div>}
+      {(storage?.indexing || data.indexing) && <div className="alert info"><Icon name="layers" />Building the list of lessons from the drive. It fills in by itself in a moment.</div>}
       {storage?.capacity && storage.freeOnDisk / storage.capacity < 0.1 && (
         <div className="alert error"><Icon name="drive" />The recordings drive is almost full ({mb(storage.freeOnDisk)} left). Delete old lessons, plug in a bigger drive, or turn on automatic clean-up in Settings → Recording.</div>
       )}
@@ -157,7 +180,8 @@ export default function Admin() {
 
       <section className="card library">
         <div className="card-head">
-          <h3 className="card-title">Recordings <span className="count">{shown.length}</span></h3>
+          <h3 className="card-title">Recordings <span className="count">{data.total.toLocaleString()}</span></h3>
+          <button className="btn ghost sm" disabled={scanning} onClick={rescan} title="Check the drive for videos moved or deleted in File Explorer"><Icon name="refresh" size={14} />{scanning ? 'Checking…' : 'Refresh'}</button>
           <div className="seg small">
             <button className={view === 'list' ? 'on' : ''} onClick={() => setView('list')}><Icon name="grid" size={15} />List</button>
             <button className={view === 'tree' ? 'on' : ''} onClick={() => setView('tree')}><Icon name="folder" size={15} />Folders</button>
@@ -167,23 +191,23 @@ export default function Admin() {
         {view === 'list' ? (
           <>
             <div className="filters">
-              <label className="search"><Icon name="search" size={16} /><input placeholder="Search a teacher" value={filter.q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} /></label>
-              <select value={filter.subject} onChange={(e) => setFilter({ ...filter, subject: e.target.value })}><option value="">All subjects</option>{opts('subject').map((o) => <option key={o} value={o}>{nice(o)}</option>)}</select>
-              <select value={filter.className} onChange={(e) => setFilter({ ...filter, className: e.target.value })}><option value="">All classes</option>{opts('className').map((o) => <option key={o} value={o}>{nice(o)}</option>)}</select>
-              <select value={filter.date} onChange={(e) => setFilter({ ...filter, date: e.target.value })}><option value="">All dates</option>{opts('date').map((o) => <option key={o}>{o}</option>)}</select>
+              <label className="search"><Icon name="search" size={16} /><input placeholder="Search a teacher" value={filter.q} onChange={(e) => setF({ ...filter, q: e.target.value })} /></label>
+              <select value={filter.subject} onChange={(e) => setF({ ...filter, subject: e.target.value })}><option value="">All subjects</option>{opts('subject').map((o) => <option key={o} value={o}>{nice(o)}</option>)}</select>
+              <select value={filter.className} onChange={(e) => setF({ ...filter, className: e.target.value })}><option value="">All classes</option>{opts('className').map((o) => <option key={o} value={o}>{nice(o)}</option>)}</select>
+              <select value={filter.date} onChange={(e) => setF({ ...filter, date: e.target.value })}><option value="">All dates</option>{opts('date').map((o) => <option key={o}>{o}</option>)}</select>
             </div>
             {hiddenCount > 0 && (
               <div className="hidden-bar">
                 <Icon name="eyeOff" size={15} />
                 <span>{hiddenCount} hidden lesson{hiddenCount > 1 ? 's' : ''}</span>
-                <button className="link" onClick={() => setShowHidden(!showHidden)}>{showHidden ? 'Hide them again' : 'Show them'}</button>
+                <button className="link" onClick={() => { setShowHidden(!showHidden); setPage(0); }}>{showHidden ? 'Hide them again' : 'Show them'}</button>
               </div>
             )}
             {shown.length === 0 ? (
               <div className="empty">
                 <div className="empty-ic"><Icon name="folder" size={22} /></div>
-                <b>No recording yet</b>
-                <span>Open “Record a lesson” and press Start.</span>
+                <b>{filter.q || filter.subject || filter.className || filter.date ? 'No lesson matches these filters' : 'No recording yet'}</b>
+                <span>{filter.q || filter.subject || filter.className || filter.date ? 'Change or clear the filters.' : 'Open “Record a lesson” and press Start.'}</span>
               </div>
             ) : (
               <div className="table-wrap">
@@ -211,8 +235,15 @@ export default function Admin() {
                 </table>
               </div>
             )}
+            {data.total > PAGE && <Pager from={from} to={to} total={data.total} page={page} setPage={setPage} />}
           </>
-        ) : <Tree recs={visible} onPlay={setPlaying} />}
+        ) : (
+          <>
+            {data.total > PAGE && <p className="muted small">Folders of this page ({from}–{to} of {data.total.toLocaleString()} lessons). Use the List filters to narrow down.</p>}
+            <Tree recs={shown} onPlay={setPlaying} />
+            {data.total > PAGE && <Pager from={from} to={to} total={data.total} page={page} setPage={setPage} />}
+          </>
+        )}
       </section>
 
       {playing && <Player rec={playing} onClose={() => setPlaying(null)} />}
@@ -221,6 +252,16 @@ export default function Admin() {
         <div className="toast"><Icon name="checkCircle" size={17} /><span>{toast.text}</span>
           {toast.undo && <button className="link" onClick={() => { const u = toast.undo; setToast(null); u(); }}><Icon name="undo" size={14} />Undo</button>}
         </div>, document.body)}
+    </div>
+  );
+}
+
+function Pager({ from, to, total, page, setPage }) {
+  return (
+    <div className="pager">
+      <span className="muted small">{from.toLocaleString()}–{to.toLocaleString()} of {total.toLocaleString()}</span>
+      <button className="btn ghost sm" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
+      <button className="btn ghost sm" disabled={to >= total} onClick={() => setPage(page + 1)}>Next</button>
     </div>
   );
 }
