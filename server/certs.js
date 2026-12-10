@@ -106,6 +106,7 @@ function makeServerCert(ca, altNames, now) {
 }
 
 let warnedUnconstrained = false;
+let warnedCaExpiry = false;
 
 // Returns the certificate to use. `changed` = a new server certificate was just made.
 // `now` can be moved forward by the tests to check renewal.
@@ -128,7 +129,7 @@ export function ensureCerts(dir, ips, hostname, log = () => {}, now = Date.now()
     log('WARNING: the school certificate authority has no name limits (made by version 1.0.0). See the admin guide to replace it.');
   }
   const caDaysLeft = (caCert.validity.notAfter.getTime() - now) / DAY;
-  if (caDaysLeft < 365) log(`WARNING: the school certificate authority expires in ${Math.max(0, Math.round(caDaysLeft))} days.`);
+  if (caDaysLeft < 365 && !warnedCaExpiry) warnedCaExpiry = true, log(`WARNING: the school certificate authority expires in ${Math.max(0, Math.round(caDaysLeft))} days.`);
 
   const altNames = altNamesFor(ips, hostname, constrained);
   const wanted = JSON.stringify({ altNames });

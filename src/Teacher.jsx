@@ -46,7 +46,7 @@ export default function Teacher({ teacher, onSignOut, onStatus }) {
     // one uploader for the whole page: it also sends pieces left by an earlier, interrupted lesson
     r.current.uploader = new Uploader(setNet);
     r.current.uploader.restore().then((n) => { if (n) { setRestored(n); clog('info', `restored ${n} waiting piece(s) from an earlier lesson`); } });
-    return () => cleanup();
+    return () => { cleanup(); r.current.uploader?.stop(); };
   }, []);
 
   useEffect(() => { onStatus?.({ state, elapsed }); }, [state, elapsed]);

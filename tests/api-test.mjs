@@ -156,6 +156,15 @@ try {
   ok(r.status === 200 && fs.statSync(lessonFile(latePath)).size === 100_000 && lateMeta.bytes === 100_000, 'late piece added to the closed lesson (file and details)');
   r = await teacher('POST', '/api/segments/late/finish', { durationSec: 10 });
   ok(JSON.parse(fs.readFileSync(lessonFile(latePath).replace(/\.webm$/, '.json'), 'utf8')).durationSec === 10, 'teacher\'s own finish arriving later wins');
+  // 4b. a lesson closed before any piece arrived is not listed, until its pieces come
+  r = await teacher('POST', '/api/segments', { segmentId: 'empty', subject: 'Mathematics', className: 'Class 6A', startedAt: Date.now() });
+  const emptyName = r.data.path.split('/').pop();
+  await teacher('POST', '/api/segments/empty/finish', { durationSec: null });
+  r = await admin('GET', '/api/recordings');
+  ok(!r.data.some((x) => x.file === emptyName && x.path.includes('Mathematics')), 'empty closed lesson not listed');
+  await teacher('POST', '/api/segments/empty/chunks/0', null, chunk);
+  r = await admin('GET', '/api/recordings');
+  ok(r.data.some((x) => x.file === emptyName && x.bytes === 50_000), 'listed once its first late piece arrives');
   // 5. a piece for an unknown lesson is kept, not thrown away
   r = await teacher('POST', '/api/segments/never-created/chunks/0', null, chunk);
   ok(r.data?.orphaned === true && fs.existsSync(path.join(STORE, 'system_logs', 'orphan_pieces', 'never-created', '000000.piece')), 'unknown lesson: piece kept in orphan_pieces');

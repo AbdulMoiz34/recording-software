@@ -36,6 +36,7 @@ export class Uploader {
     this.authLost = false;
     this.lastError = '';
     this.failures = 0;
+    this.stopped = false;
     this.onChange = onChange;
     this.dbReady = openDb();
   }
@@ -68,8 +69,13 @@ export class Uploader {
     this.pump();
   }
 
+  // The page is closing (teacher signed out): stop sending. Waiting pieces stay on the device
+  // and the next uploader (next sign-in) sends them, so two queues never run at once.
+  stop() { this.stopped = true; }
+
   pendingBytes() { return this.q.reduce((a, o) => a + (o.blob?.size || 0), 0); }
   emit() {
+    if (this.stopped) return;
     this.onChange?.({ queued: this.q.length, pendingBytes: this.pendingBytes(), online: this.online, uploaded: this.uploaded, authLost: this.authLost, lastError: this.lastError });
   }
   async idle(maxMs = 20000) {
@@ -81,7 +87,7 @@ export class Uploader {
   async pump() {
     if (this.busy) return;
     this.busy = true;
-    while (this.q.length) {
+    while (this.q.length && !this.stopped) {
       const op = this.q[0];
       try {
         await this.send(op);

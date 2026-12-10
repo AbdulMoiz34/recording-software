@@ -287,11 +287,13 @@ export async function listRecordings() {
     const [year, month, teacherId, subject, className, date, file] = parts;
     let st;
     try { st = await fsp.stat(f); } catch { continue; }
+    const seg = active.get(f);
+    // a lesson closed before any piece arrived: kept (its pieces may still come), not listed
+    if (st.size === 0 && !seg) continue;
     let meta = {};
     if (f.endsWith('.webm')) {
       try { meta = JSON.parse(await fsp.readFile(f.replace(/\.webm$/, '.json'), 'utf8')); } catch {}
     }
-    const seg = active.get(f);
     items.push({
       path: 'recordings/' + rel,
       url: '/media/' + rel.split('/').map(encodeURIComponent).join('/'),
