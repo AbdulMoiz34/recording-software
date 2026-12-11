@@ -8,7 +8,7 @@ Class recording for an online academy. Each teacher sits in a cabin and records 
 EDUCATION_SERVER/recordings/Cabin_03/11-12-2026/09-00-04.webm   (cabin / day / start time)
 ```
 
-Everything runs on the academy network, without internet. The academy configures the product itself on first start (setup wizard, on the admin laptop): academy name, administrator account, storage drive, academy code. Each Chromebook asks once for its cabin number and the academy code; there are no teacher accounts.
+Everything runs on the academy network, without internet. The academy configures the product itself on first start (setup wizard, on the admin laptop): academy name, administrator account, storage drive, academy code. Each Chromebook asks once for its cabin number and the academy code; there are no teacher accounts. **The administration (dashboard, videos, settings, admin sign-in) answers only on the admin laptop itself (`localhost`)**; every other device gets the recorder only, and the server refuses admin requests from them even with a valid password or cookie.
 
 ## Run it locally
 

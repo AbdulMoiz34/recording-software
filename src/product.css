@@ -188,3 +188,13 @@ code.fp { display: block; margin: 6px 0; word-break: break-all; font-size: 12px;
 .cabin em { font-style: normal; font-size: 12px; color: var(--rose-600, #e11d48); display: flex; align-items: center; gap: 6px; }
 .cabin em i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .cabin.on { border-color: var(--rose-300, #fda4af); }
+/* the cabins' Chromebooks: recorder only, no admin menu */
+.rec-app { min-height: 100vh; }
+.rec-bar { display: flex; align-items: center; gap: 12px; padding: 10px 24px; background: var(--sidebar, #0b1a1f); color: #fff; }
+.rec-bar .brand { display: flex; align-items: center; gap: 10px; color: inherit; }
+.rec-bar .brand small { display: block; opacity: .7; font-size: 12px; }
+.rec-bar .grow { flex: 1; }
+.rec-bar .server-chip { margin: 0; }
+.rec-bar .help-link { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 10px; color: #fff; border: 1px solid rgba(255,255,255,.25); text-decoration: none; font-size: 14px; }
+.rec-bar .help-link:hover { background: rgba(255,255,255,.08); }
+.top-notice { max-width: 420px; margin: 24px auto -8px; }

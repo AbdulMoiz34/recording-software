@@ -26,7 +26,11 @@ app.disable('x-powered-by');
 // Express 5 passes errors of async routes to the error handler below (no request is left hanging).
 app.use(express.json({ limit: '1mb' }));
 
+// "Local" = this laptop itself (the Taleem Lens shortcut opens http://localhost:4000).
+// The administration only answers here: a Chromebook or any other device on the Wi-Fi can
+// record, never see the admin pages, the recordings or the admin sign-in.
 const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+const ADMIN_HERE_ONLY = 'The administration is only available on the admin laptop (Taleem Lens shortcut on its desktop).';
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -35,7 +39,7 @@ app.use((req, res, next) => {
   // certificate and the guides (needed before HTTPS works); everything else moves to HTTPS,
   // so no code or password ever crosses the Wi-Fi unencrypted.
   if (req.secure || isLocal(req)) return next();
-  if (req.method === 'GET' && (req.path === '/ca.crt' || req.path.startsWith('/docs/'))) return next();
+  if (req.method === 'GET' && (req.path === '/ca.crt' || req.path.startsWith('/docs/'))) return next(); // guides: see /docs below
   const host = String(req.headers.host || '').replace(/:\d+$/, '');
   if (!tls || !/^[A-Za-z0-9.\-]+$/.test(host)) return res.status(403).type('text').send('Use the secure address shown on the admin laptop (System page).');
   res.redirect(308, `https://${host}:${HTTPS_PORT}${req.originalUrl}`);
@@ -47,6 +51,7 @@ const err = (res, code, msg) => res.status(code).json({ error: msg });
 
 // ---- guards ----
 function needAdmin(req, res, next) {
+  if (!isLocal(req)) return err(res, 403, ADMIN_HERE_ONLY); // even with a valid (copied) cookie
   const a = S.currentAdmin(req);
   if (!a) return err(res, 401, 'Please sign in as administrator.');
   req.admin = a;
@@ -74,7 +79,8 @@ function setupOrAdmin(req, res, next) {
 // =====================================================================
 // Public
 // =====================================================================
-app.get('/api/status', (_req, res) => res.json({ configured: cfg().configured, schoolName: cfg().school.name, version: VERSION }));
+// `admin`: is the administration available on this device? (only on the admin laptop)
+app.get('/api/status', (req, res) => res.json({ configured: cfg().configured, schoolName: cfg().school.name, version: VERSION, admin: isLocal(req) }));
 
 // Diagnostics from the pages. Anyone on the network can send them: limited to 60 lines a minute
 // per device, one line each (no forged log lines), and the log file is rotated (store.js).
@@ -108,7 +114,7 @@ app.post('/api/setup', async (req, res) => {
   const storagePath = String(b.storagePath || '').trim();
   if (!schoolName) return err(res, 400, 'Enter the name of the academy.');
   if (String(admin.username || '').trim().length < 3) return err(res, 400, 'The admin username needs at least 3 characters.');
-  if (String(admin.password || '').length < 6) return err(res, 400, 'The admin password needs at least 6 characters.');
+  if (String(admin.password || '').length < 8) return err(res, 400, 'The admin password needs at least 8 characters.');
   if (!validCode(b.academyCode)) return err(res, 400, 'The academy code needs 4 to 20 letters or digits.');
   const folder = await st.checkFolder(storagePath, { create: true });
   if (!folder.ok) return err(res, 400, 'Storage folder: ' + folder.error);
@@ -132,12 +138,13 @@ app.post('/api/setup', async (req, res) => {
 // Sign-in
 // =====================================================================
 app.post('/api/admin/login', (req, res) => {
+  if (!isLocal(req)) { st.log(`ADMIN sign-in refused from ${ip(req)} (not the admin laptop)`); return err(res, 403, ADMIN_HERE_ONLY); }
   const key = 'admin:' + ip(req);
   const wait = S.blocked(key);
   if (wait) return err(res, 429, `Too many attempts. Try again in ${wait} seconds.`);
   const username = String(req.body?.username || '').trim().toLowerCase();
   const a = cfg().admins.find((x) => x.username === username);
-  if (!a || !S.verify(req.body?.password, a.hash)) { S.failed(key); return err(res, 401, 'Wrong username or password.'); }
+  if (!a || !S.verify(req.body?.password, a.hash)) { S.failed(key); st.log(`ADMIN sign-in failed for "${username}"`); return err(res, 401, 'Wrong username or password.'); }
   S.succeeded(key);
   S.setSession(req, res, 'admin', a.id);
   st.log(`ADMIN sign-in: ${a.username}`);
@@ -326,7 +333,7 @@ app.post('/api/admins', needAdmin, (req, res) => {
   const username = String(req.body?.username || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   if (username.length < 3) return err(res, 400, 'The username needs at least 3 characters.');
-  if (password.length < 6) return err(res, 400, 'The password needs at least 6 characters.');
+  if (password.length < 8) return err(res, 400, 'The password needs at least 8 characters.');
   if (cfg().admins.some((a) => a.username === username)) return err(res, 409, 'This username already exists.');
   const a = { id: S.newId(), username, name: String(req.body?.name || username).trim(), hash: S.hash(password), createdAt: new Date().toISOString() };
   S.update((s) => s.admins.push(a));
@@ -336,7 +343,7 @@ app.post('/api/admins', needAdmin, (req, res) => {
 app.put('/api/admins/:id/password', needAdmin, (req, res) => {
   const a = cfg().admins.find((x) => x.id === req.params.id);
   if (!a) return err(res, 404, 'not found');
-  if (String(req.body?.password || '').length < 6) return err(res, 400, 'The password needs at least 6 characters.');
+  if (String(req.body?.password || '').length < 8) return err(res, 400, 'The password needs at least 8 characters.');
   S.update(() => { a.hash = S.hash(req.body.password); S.endSessions(a); }); // signed out everywhere
   if (a.id === req.admin.id) S.setSession(req, res, 'admin', a.id); // …except here
   st.log(`ADMIN password changed: ${a.username} by ${req.admin.username}`);
@@ -399,7 +406,9 @@ app.get('/api/system', needAdmin, async (_req, res) => {
 // The web app
 // =====================================================================
 const DIST = path.join(S.APP_ROOT, 'dist');
-app.use('/docs', express.static(path.join(S.APP_ROOT, 'docs')));
+// Guides: teachers and Chromebook set-up from anywhere; installation and administration on the laptop only
+const PUBLIC_DOCS = new Set(['/teacher-guide.html', '/chromebook-setup.html', '/doc.css']);
+app.use('/docs', (req, res, next) => (isLocal(req) || PUBLIC_DOCS.has(req.path) ? next() : err(res, 403, ADMIN_HERE_ONLY)), express.static(path.join(S.APP_ROOT, 'docs')));
 app.use(express.static(DIST, { setHeaders: (res, p) => { if (p.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); } }));
 app.get('/{*any}', (_req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(DIST, 'index.html')); });
 

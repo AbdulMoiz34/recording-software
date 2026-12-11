@@ -33,6 +33,7 @@ EDUCATION_SERVER/
 | **Local storage, not cloud.** | Unstable internet and load-shedding in Pakistan. 10 cabins × 6 h/day ≈ 9 GB/day in Class mode (5 fps): not realistic to upload. Cloud can come later for selected recordings only. |
 | **Pieces every 5 s, kept on the Chromebook (IndexedDB) until the server confirms.** | Power and Wi-Fi cuts are frequent. Tested: server down + tab closed during a recording → it is complete once the page is reopened. |
 | **HTTPS with a local certificate authority.** | Chrome only allows screen capture on HTTPS (or localhost). Each Chromebook installs `taleem-lens-ca.crt` once (or via Google Admin console). |
+| **Administration only on the admin laptop (localhost), with a password; Chromebooks get the recorder only.** | Teachers never see an admin page or sign-in; a stolen password or cookie is useless from another device. Admin signed out after 30 min idle, 12 h max; passwords ≥ 8 characters. |
 | **Chromebooks set up once with cabin number + academy code; admins sign in with username + password.** | No accounts to manage; one shared code stops other devices on the Wi-Fi. Code/passwords hashed (scrypt), lockout after 5 attempts. Only admins can watch videos. |
 | **Product name "Taleem Lens"** (fictional). | Do not rename it to the client's or the intermediary's name. |
 | **No emojis in the UI**, plain SVG icons. | Professional look. |

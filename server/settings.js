@@ -125,7 +125,7 @@ const account = (_kind, id) => settings.admins.find((x) => x.id === id);
 export function endSessions(acc) { acc.sv = (acc.sv || 0) + 1; }
 
 export function setSession(req, res, kind, id) {
-  const ttl = 1 * DAYS;
+  const ttl = DAYS / 2; // 12 hours; the dashboard also signs out after 30 minutes without use
   const token = sign({ k: kind, id, sv: account(kind, id)?.sv || 0, exp: Date.now() + ttl });
   const secure = req.secure ? '; Secure' : '';
   res.append('Set-Cookie', `${COOKIE[kind]}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${ttl / 1000}${secure}`);

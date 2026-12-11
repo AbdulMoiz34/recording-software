@@ -40,7 +40,7 @@ export default function Setup({ onDone }) {
 
   const valid = [
     () => f.schoolName.trim().length >= 2 || 'Enter the name of the academy.',
-    () => (f.username.trim().length >= 3 ? f.password.length >= 6 ? f.password === f.password2 || 'The two passwords are different.' : 'The password needs at least 6 characters.' : 'The username needs at least 3 characters.'),
+    () => (f.username.trim().length >= 3 ? f.password.length >= 8 ? f.password === f.password2 || 'The two passwords are different.' : 'The password needs at least 8 characters.' : 'The username needs at least 3 characters.'),
     () => (check?.ok ? (!f.backupOn || (f.backupPath && !f.backupPath.toUpperCase().startsWith(f.storagePath.slice(0, 2).toUpperCase())) || 'Choose another drive for the backup.') : check ? check.error : 'Choose where to store the recordings.'),
     () => /^[A-Za-z0-9]{4,20}$/.test(f.academyCode) || 'The academy code needs 4 to 20 letters or digits.',
   ];
@@ -111,7 +111,7 @@ export default function Setup({ onDone }) {
             <label className="lbl">Full name<input autoFocus value={f.adminName} onChange={set('adminName')} placeholder="e.g. Isaac Mawouenan" /></label>
             <label className="lbl">Username<input value={f.username} onChange={set('username')} autoComplete="username" /></label>
             <div className="two">
-              <label className="lbl">Password<input type="password" value={f.password} onChange={set('password')} autoComplete="new-password" placeholder="at least 6 characters" /></label>
+              <label className="lbl">Password<input type="password" value={f.password} onChange={set('password')} autoComplete="new-password" placeholder="at least 8 characters" /></label>
               <label className="lbl">Repeat password<input type="password" value={f.password2} onChange={set('password2')} autoComplete="new-password" /></label>
             </div>
           </>
