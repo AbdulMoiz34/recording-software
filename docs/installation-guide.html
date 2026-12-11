@@ -14,9 +14,9 @@
 
 <h2 id="before">1. Before you start</h2>
 <table><tr><th>You need</th><th>Why</th></tr>
-<tr><td><b>The admin laptop</b><br>Windows 10 or 11 (64-bit), 8 GB RAM recommended</td><td>It becomes the school server. It must stay switched on during lessons.</td></tr>
-<tr><td><b>The external drive</b> (for example 1 TB), plugged in</td><td>Stores the recordings. About 250 MB per 30-minute lesson.</td></tr>
-<tr><td><b>A second drive</b> (optional, recommended)</td><td>A copy of every lesson, in case a drive fails.</td></tr>
+<tr><td><b>The admin laptop</b><br>Windows 10 or 11 (64-bit), 8 GB RAM recommended</td><td>It becomes the academy server. It must stay switched on during class hours.</td></tr>
+<tr><td><b>The external drive</b> (for example 1 TB), plugged in</td><td>Stores the recordings. About 70 MB per 30-minute file (Class mode).</td></tr>
+<tr><td><b>A second drive</b> (optional, recommended)</td><td>A copy of every recording, in case a drive fails.</td></tr>
 <tr><td><b>The school Wi-Fi</b>, laptop connected</td><td>The Chromebooks send the recordings over the Wi-Fi.</td></tr>
 <tr><td><b>A UPS</b> for the laptop and the Wi-Fi router (recommended)</td><td>Keeps the server running during power cuts.</td></tr>
 <tr><td><b>Google Chrome</b> on the admin laptop (recommended)</td><td>Taleem Lens opens in Chrome. Microsoft Edge also works.</td></tr>
@@ -33,15 +33,14 @@ If a blue window "Windows protected your PC" appears: click <b>More info</b> →
 <div class="note"><p><b>What the installer does:</b> copies the program to <code>C:\TaleemLens</code>, starts the server automatically with Windows (even on battery and before anyone signs in), opens ports 4000 and 4443 on the private network, disables sleep (closing the lid does nothing), and creates a <b>Taleem Lens</b> shortcut on the desktop.</p></div>
 
 <h2 id="setup">3. First-time setup (5 minutes)</h2>
-<p>Taleem Lens opens on a setup page. Five steps:</p>
+<p>Taleem Lens opens on a setup page. Four steps:</p>
 <ol class="steps">
-<li><b>School</b>The school name. It appears on every screen and on the teacher code cards.</li>
+<li><b>Academy</b>The academy name. It appears on every screen.</li>
 <li><b>Administrator</b>Your name, a username and a password (at least 6 characters). <b>Write them down in a safe place.</b> You can add other administrators later.</li>
-<li><b>Storage</b>Click the external drive. Taleem Lens creates <code>EDUCATION_SERVER</code> on it. Tick <b>Also copy every lesson to a second drive</b> if you have one.</li>
-<li><b>Subjects and classes</b>Remove or add subjects. For classes, use <b>Quick add</b> (for example "Class 1 to 10, sections A, B" creates Class 1A … Class 10B).</li>
-<li><b>Teachers</b>Type each name and press <kbd>Enter</kbd>, or paste a list from Excel (one name per line).</li>
+<li><b>Storage</b>Click the external drive. Taleem Lens creates <code>EDUCATION_SERVER</code> on it. Tick <b>Also copy every recording to a second drive</b> if you have one.</li>
+<li><b>Academy code</b>A code (suggested, or your own) that each cabin&apos;s Chromebook asks for once, with its cabin number.</li>
 </ol>
-<p>At the end, the <b>teacher codes</b> are shown. Click <b>Print code cards</b> and give each teacher their card. Codes are shown only once; a lost code can be replaced in <b>Settings → Teachers → New code</b>.</p>
+<p>At the end, the <b>academy code</b> is shown. <b>Write it down</b>: it is not shown again (a new one can be set in <b>Settings → Academy code</b>). There is nothing else to create: cabins appear by themselves.</p>
 
 <h2 id="network">4. Network: fixed address and Wi-Fi</h2>
 <p>The Chromebooks find the server by its address on the Wi-Fi, for example <code>https://192.168.1.20:4443</code>. You can see it in <b>Taleem Lens → System</b>.</p>
@@ -59,9 +58,9 @@ If a blue window "Windows protected your PC" appears: click <b>More info</b> →
 <h2 id="check">6. Final check</h2>
 <ul class="check">
 <li>The admin laptop shows <b>Taleem Lens → System</b> with green checks.</li>
-<li>On one Chromebook, a teacher signs in with their code and records 2 minutes.</li>
-<li>The lesson appears in the <b>Dashboard</b> and plays.</li>
-<li>The file exists on the drive: <code>EDUCATION_SERVER\recordings\…\lesson_001.webm</code>.</li>
+<li>On one Chromebook, enter its cabin number and the academy code, then record 2 minutes.</li>
+<li>The recording appears in the <b>Dashboard</b> (Today by cabin) and plays.</li>
+<li>The file exists on the drive: <code>EDUCATION_SERVER\recordings\Cabin_03\11-12-2026\09-00-04.webm</code> (cabin, day, start time).</li>
 <li>Restart the admin laptop: after Windows starts, Taleem Lens works again <b>without opening anything</b>.</li>
 </ul>
 
@@ -83,14 +82,14 @@ If a blue window "Windows protected your PC" appears: click <b>More info</b> →
 <tr><th>Item</th><th>Value</th></tr>
 <tr><td>Program</td><td><code>C:\TaleemLens</code> (app, node, scripts, docs)</td></tr>
 <tr><td>Settings, accounts, certificates</td><td><code>C:\TaleemLens\data</code> (hourly copy in <code>EDUCATION_SERVER\system_logs\config_backup</code>)</td></tr>
-<tr><td>Recordings</td><td><code>&lt;drive&gt;:\EDUCATION_SERVER\recordings\YEAR\Month\Teacher_NNN\Subject\Class\YYYY-MM-DD\lesson_NNN.webm</code> + <code>.json</code></td></tr>
-<tr><td>Deleted lessons</td><td><code>EDUCATION_SERVER\trash</code> (emptied automatically, default 30 days)</td></tr>
+<tr><td>Recordings</td><td><code>&lt;drive&gt;:\EDUCATION_SERVER\recordings\Cabin_NN\DD-MM-YYYY\HH-MM-SS.webm</code> + <code>.json</code> (one file per 30 minutes)</td></tr>
+<tr><td>Deleted recordings</td><td><code>EDUCATION_SERVER\trash</code> (removed for good after 30 days)</td></tr>
 <tr><td>Logs</td><td><code>EDUCATION_SERVER\system_logs\server.log</code>, <code>client.log</code>; <code>C:\TaleemLens\data\server-console.log</code></td></tr>
 <tr><td>Windows task</td><td>Task Scheduler → <b>Taleem Lens Server</b> (SYSTEM, at startup, restarts if it stops)</td></tr>
 <tr><td>Ports</td><td>4000 (HTTP, this laptop and certificate download) · 4443 (HTTPS, Chromebooks)</td></tr>
 <tr><td>Firewall rule</td><td>"Taleem Lens (school network)", private and domain networks</td></tr>
 <tr><td>Internet</td><td>Not used. Everything stays inside the school network.</td></tr>
-<tr><td>Security</td><td>Admin passwords and teacher codes are stored hashed (scrypt); 5 wrong attempts lock sign-in for 1 minute or more; videos are only visible to administrators.</td></tr>
+<tr><td>Security</td><td>Admin passwords and the academy code are stored hashed (scrypt); 5 wrong attempts lock sign-in for 1 minute or more; videos are only visible to administrators.</td></tr>
 </table>
 <footer>Taleem Lens 1.0 · Installation guide</footer>
 </div></body></html>
