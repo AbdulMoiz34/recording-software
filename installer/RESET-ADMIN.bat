@@ -12,7 +12,7 @@ echo.
 echo  Reset an administrator password (the account is created if it does not exist).
 echo.
 set /p TL_USER=  Username:
-powershell -NoProfile -Command "$p = Read-Host '  New password (at least 6 characters, letters and digits only)' -AsSecureString; [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($p))" > "%TEMP%\tl_pw.txt"
+powershell -NoProfile -Command "$p = Read-Host '  New password (at least 8 characters, letters and digits only)' -AsSecureString; [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($p))" > "%TEMP%\tl_pw.txt"
 set /p TL_PASS=<"%TEMP%\tl_pw.txt"
 del "%TEMP%\tl_pw.txt" >nul 2>&1
 

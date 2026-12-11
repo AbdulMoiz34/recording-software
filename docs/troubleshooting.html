@@ -33,7 +33,8 @@
 <tr><td>A recording is "Incomplete"</td><td>The recording was interrupted (Chromebook switched off).</td><td>Wait: the Chromebook sends the rest when it reconnects. After 2 hours the file is closed automatically; pieces arriving later are still added to it.</td></tr>
 <tr><td>A Chromebook asks for the academy code again</td><td>The administrator set a new code and asked every Chromebook to enter it.</td><td>Type the cabin number and the new code. Recordings waiting on the Chromebook are sent afterwards.</td></tr>
 <tr><td>An administrator is asked to sign in again</td><td>Their password was changed: this signs them out on every device.</td><td>Sign in with the new password.</td></tr>
-<tr><td>The dashboard does not open from another computer with <code>http://</code></td><td>For security, <code>http://…:4000</code> works only on the admin laptop.</td><td>Use the secure address (<code>https://…:4443</code>, System page) after installing the school certificate on that computer.</td></tr>
+<tr><td>The dashboard does not open from another computer</td><td>For security, the administration opens only on the admin laptop itself. Other devices show the recorder only.</td><td>Use the <b>Taleem Lens</b> shortcut on the admin laptop.</td></tr>
+<tr><td>"Signed out after 30 minutes without use"</td><td>Nobody used the dashboard for 30 minutes.</td><td>Sign in again.</td></tr>
 <tr><td>Taleem Lens does not start; <code>C:\TaleemLens\data\server-console.log</code> says settings.json is damaged</td><td>The settings file and its previous copy are both damaged (very rare).</td><td>Restore the copy from the recordings drive: see the Installation guide, "Replace the admin laptop", step 2.</td></tr>
 <tr><td>A recording was deleted by mistake</td><td>—</td><td>Move it back from <code>EDUCATION_SERVER\trash\…</code> to the same path under <code>recordings</code>.</td></tr>
 </table>

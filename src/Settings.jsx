@@ -178,7 +178,7 @@ function Admins({ s, me, reload, notify }) {
           <h2>New administrator</h2>
           <label className="lbl">Full name<input autoFocus value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} /></label>
           <label className="lbl">Username<input value={add.username} onChange={(e) => setAdd({ ...add, username: e.target.value })} autoComplete="off" /></label>
-          <label className="lbl">Password<input type="password" value={add.password} onChange={(e) => setAdd({ ...add, password: e.target.value })} autoComplete="new-password" placeholder="at least 6 characters" /></label>
+          <label className="lbl">Password<input type="password" value={add.password} onChange={(e) => setAdd({ ...add, password: e.target.value })} autoComplete="new-password" placeholder="at least 8 characters" /></label>
           {error && <div className="alert error"><Icon name="x" />{error}</div>}
           <div className="modal-actions"><button className="btn ghost" onClick={() => setAdd(null)}>Cancel</button>
             <button className="btn primary" disabled={busy} onClick={async () => { if (await run(() => post('/api/admins', add), 'Administrator added')) { setAdd(null); reload(); } }}>Create</button></div>
@@ -187,7 +187,7 @@ function Admins({ s, me, reload, notify }) {
       {pw && (
         <Modal onClose={() => setPw(null)}>
           <h2>New password for {pw.name}</h2>
-          <label className="lbl">Password<input autoFocus type="password" value={pw.password} onChange={(e) => setPw({ ...pw, password: e.target.value })} autoComplete="new-password" placeholder="at least 6 characters" /></label>
+          <label className="lbl">Password<input autoFocus type="password" value={pw.password} onChange={(e) => setPw({ ...pw, password: e.target.value })} autoComplete="new-password" placeholder="at least 8 characters" /></label>
           {error && <div className="alert error"><Icon name="x" />{error}</div>}
           <div className="modal-actions"><button className="btn ghost" onClick={() => setPw(null)}>Cancel</button>
             <button className="btn primary" disabled={busy} onClick={async () => { if (await run(() => put(`/api/admins/${pw.id}/password`, { password: pw.password }), 'Password changed')) setPw(null); }}>Save</button></div>

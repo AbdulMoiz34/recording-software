@@ -40,7 +40,7 @@ const ok = (cond, label) => { if (cond) { pass++; console.log('  ok   ' + label)
 
 function client() {
   let cookie = '';
-  return async (method, url, body, raw, extra = {}) => {
+  const fn = async (method, url, body, raw, extra = {}) => {
     let r;
     try {
       r = await fetch(B + url, {
@@ -60,14 +60,16 @@ function client() {
     try { data = await r.json(); } catch {}
     return { status: r.status, data };
   };
+  fn.cookie = () => cookie;
+  return fn;
 }
 
 // This machine's address on the network (requests from it are "from the network", not local)
 const LAN = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal)?.address;
-function viaHttps(method, url, body) {
+function viaHttps(method, url, body, headers = {}) {
   return new Promise((resolve) => {
     const ca = fs.readFileSync(path.join(TMP, 'data', 'certs', 'ca.crt'));
-    const rq = https.request(`https://${LAN}:${PORT + 400}${url}`, { method, ca, headers: body ? { 'Content-Type': 'application/json' } : {},
+    const rq = https.request(`https://${LAN}:${PORT + 400}${url}`, { method, ca, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
       // chain checked with the school CA; the name is not (a test machine's address may be outside the certificate)
       checkServerIdentity: () => undefined }, (res) => {
       let d = ''; res.on('data', (c) => { d += c; }); res.on('end', () => { let j = null; try { j = JSON.parse(d); } catch {} resolve({ status: res.statusCode, data: j }); });
@@ -312,6 +314,27 @@ try {
   ok((await deputy('GET', '/api/admin/me')).status === 401, 'password change signs that administrator out');
   await admin('PUT', `/api/admins/${adminId}/password`, { password: 'secret12' });
   ok((await admin('GET', '/api/admin/me')).status === 200, 'changing your own password keeps you signed in here');
+  ok((await admin('POST', '/api/admins', { name: 'X', username: 'seven', password: 'seven77' })).status === 400, 'administrator passwords need 8 characters');
+
+  console.log('Administration only on the admin laptop');
+  ok((await admin('GET', '/api/status')).data.admin === true, 'on the laptop: administration available');
+  if (LAN) {
+    const cookie = admin.cookie();
+    r = await viaHttps('GET', '/api/status');
+    ok(r.status === 200 && r.data.admin === false, 'from a Chromebook: the page shows the recorder only (admin: false)');
+    r = await viaHttps('POST', '/api/admin/login', { username: 'admin', password: 'secret12' });
+    ok(r.status === 403, 'admin sign-in refused from the network, even with the right password');
+    r = await viaHttps('GET', '/api/recordings', null, { cookie });
+    ok(r.status === 403, "a copied admin cookie is useless on another device (recordings list)");
+    r = await viaHttps('GET', '/' + 'media/' + s1Path.replace(/^recordings\//, ''), null, { cookie });
+    ok(r.status === 403, '…and cannot open a video');
+    r = await viaHttps('GET', '/api/settings', null, { cookie });
+    ok(r.status === 403, '…nor the settings');
+    ok((await viaHttps('GET', '/docs/admin-guide.html')).status === 403 && (await viaHttps('GET', '/docs/teacher-guide.html')).status === 200, 'administration guides only on the laptop; teacher guide everywhere');
+    r = await viaHttps('POST', '/api/cabin/join', { cabin: '4', code: '7391' });
+    ok(r.status === 200, 'Chromebooks still set up and record from the network');
+  } else console.log('  (no network address on this machine: network tests skipped)');
+
   r = await admin('PUT', '/api/settings/backup', { enabled: true, path: BACKUP });
   ok(r.status === 200, 'backup enabled');
   r = await admin('POST', '/api/backup/run');
