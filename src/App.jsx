@@ -1,23 +1,23 @@
 import { useEffect, useState } from 'react';
 import Icon, { Logo } from './icons.jsx';
-import Teacher from './Teacher.jsx';
+import Recorder from './Recorder.jsx';
 import Admin from './Admin.jsx';
 import Setup from './Setup.jsx';
 import Settings from './Settings.jsx';
 import System from './System.jsx';
-import { AdminLogin, TeacherLogin } from './Login.jsx';
+import { AdminLogin } from './Login.jsx';
 import { get, post } from './api.js';
 import { hms } from './format.js';
 import { initials, tone } from './ui.js';
 
 export const APP_NAME = 'Taleem Lens';
-const route = () => (location.hash.replace('#/', '').split('?')[0] || 'home');
+const route = () => { const r = location.hash.replace('#/', '').split('?')[0] || 'home'; return r === 'teacher' ? 'record' : r; };
 const ADMIN_PAGES = ['admin', 'settings', 'system'];
 
 const DOCS = [
-  { file: 'teacher-guide.html', title: 'Teacher guide', text: 'Sign in with your code, start and stop a recording.', icon: 'video', who: 'Teachers' },
-  { file: 'chromebook-setup.html', title: 'Chromebook setup', text: 'Install the school certificate and bookmark Taleem Lens.', icon: 'laptop', who: 'IT / admin' },
-  { file: 'admin-guide.html', title: 'Administrator guide', text: 'Dashboard, teachers and codes, storage, backups.', icon: 'grid', who: 'Admin' },
+  { file: 'teacher-guide.html', title: 'Teacher guide', text: 'Start and stop the recording of your classes.', icon: 'video', who: 'Teachers' },
+  { file: 'chromebook-setup.html', title: 'Chromebook setup', text: 'Certificate, bookmark, cabin number: once per Chromebook.', icon: 'laptop', who: 'IT / admin' },
+  { file: 'admin-guide.html', title: 'Administrator guide', text: 'Watch recordings by cabin and date, academy code, storage, backups.', icon: 'grid', who: 'Admin' },
   { file: 'installation-guide.html', title: 'Installation guide', text: 'Install Taleem Lens on the admin laptop.', icon: 'server', who: 'IT' },
   { file: 'troubleshooting.html', title: 'Troubleshooting', text: 'The most common problems and how to fix them.', icon: 'help', who: 'Everyone' },
 ];
@@ -26,7 +26,6 @@ export default function App() {
   const [page, setPage] = useState(route());
   const [status, setStatus] = useState(null);
   const [admin, setAdmin] = useState(undefined);
-  const [teacher, setTeacher] = useState(undefined);
   const [rec, setRec] = useState({ state: 'idle', elapsed: 0 });
   const [server, setServer] = useState(null);
 
@@ -42,7 +41,6 @@ export default function App() {
       setStatus(s); setServer(true);
       if (s.configured) {
         get('/api/admin/me').then(setAdmin).catch(() => setAdmin(null));
-        get('/api/teacher/me').then(setTeacher).catch(() => setTeacher(null));
       }
     } catch { setServer(false); setTimeout(boot, 3000); }
   }
@@ -50,7 +48,7 @@ export default function App() {
 
   // an admin session that expired while the page was open
   useEffect(() => {
-    const lost = (e) => { if (!/\/me$/.test(e.detail) && !/segments|teacher/.test(e.detail)) setAdmin(null); };
+    const lost = (e) => { if (!/\/me$/.test(e.detail) && !/segments|cabin/.test(e.detail)) setAdmin(null); };
     addEventListener('tl-auth-lost', lost);
     return () => removeEventListener('tl-auth-lost', lost);
   }, []);
@@ -69,14 +67,13 @@ export default function App() {
   const recording = rec.state === 'recording' || rec.state === 'stopping';
   const nav = [
     { id: 'home', label: 'Home', icon: 'home' },
-    { id: 'teacher', label: 'Record a lesson', icon: 'video' },
+    { id: 'record', label: 'Record', icon: 'video' },
     { id: 'admin', label: 'Dashboard', icon: 'grid', admin: true },
     { id: 'settings', label: 'Settings', icon: 'settings', admin: true },
     { id: 'system', label: 'System', icon: 'server', admin: true },
     { id: 'help', label: 'Help', icon: 'help' },
   ];
   const signOutAdmin = async () => { await post('/api/admin/logout').catch(() => {}); setAdmin(null); location.hash = '#/'; };
-  const signOutTeacher = async () => { await post('/api/teacher/logout').catch(() => {}); setTeacher(null); };
   const needsAdmin = ADMIN_PAGES.includes(page);
 
   return (
@@ -91,7 +88,7 @@ export default function App() {
             <a key={n.id} href={'#/' + n.id} className={(page === n.id ? 'on' : '') + (n.admin && !admin ? ' locked' : '')}>
               <Icon name={n.icon} />
               <span>{n.label}</span>
-              {n.id === 'teacher' && recording && <em className="nav-rec"><i />{hms(rec.elapsed)}</em>}
+              {n.id === 'record' && recording && <em className="nav-rec"><i />{hms(rec.elapsed)}</em>}
             </a>
           ))}
         </nav>
@@ -112,9 +109,8 @@ export default function App() {
       </aside>
 
       <main className="content">
-        {/* the recorder stays mounted so a lesson keeps recording while other pages are open */}
-        {teacher && <div hidden={page !== 'teacher'}><Teacher key={teacher.id} teacher={teacher} onSignOut={signOutTeacher} onStatus={setRec} /></div>}
-        {page === 'teacher' && teacher === null && <TeacherLogin onSignedIn={setTeacher} />}
+        {/* the recorder stays mounted (once opened) so recording continues while other pages are open */}
+        {(page === 'record' || rec.state !== 'idle') && <div hidden={page !== 'record'}><Recorder onStatus={setRec} /></div>}
 
         {needsAdmin && admin === null && <AdminLogin schoolName={status.schoolName} onSignedIn={setAdmin} />}
         {admin && page === 'admin' && <Admin />}
@@ -122,27 +118,27 @@ export default function App() {
         {admin && page === 'system' && <System />}
 
         {page === 'help' && <Help />}
-        {page === 'home' && <Home schoolName={status.schoolName} admin={admin} teacher={teacher} />}
+        {page === 'home' && <Home schoolName={status.schoolName} admin={admin} />}
       </main>
     </div>
   );
 }
 
-function Home({ schoolName, admin, teacher }) {
+function Home({ schoolName, admin }) {
   return (
     <div className="page home2">
-      <header className="page-head"><div><span className="crumb">{APP_NAME}</span><h1>{schoolName}</h1><p>Classroom recording. Choose what you want to do.</p></div></header>
+      <header className="page-head"><div><span className="crumb">{APP_NAME}</span><h1>{schoolName}</h1><p>Class recording. Choose what you want to do.</p></div></header>
       <div className="role-grid">
-        <a className="role" href="#/teacher">
+        <a className="role" href="#/record">
           <div className="ic tone-rose"><Icon name="video" size={24} /></div>
           <b>I am a teacher</b>
-          <p>{teacher ? `Signed in as ${teacher.name}.` : 'Choose your name, type your code, record your lesson.'}</p>
-          <span className="go">Record a lesson<Icon name="arrow" size={16} /></span>
+          <p>Record your classes from this cabin's Chromebook.</p>
+          <span className="go">Record<Icon name="arrow" size={16} /></span>
         </a>
         <a className="role" href="#/admin">
           <div className="ic tone-emerald"><Icon name="grid" size={24} /></div>
           <b>Administrator</b>
-          <p>{admin ? `Signed in as ${admin.name}.` : 'Watch the lessons, manage teachers and settings.'}</p>
+          <p>{admin ? `Signed in as ${admin.name}.` : 'Watch the recordings by cabin and date.'}</p>
           <span className="go">Open the dashboard<Icon name="arrow" size={16} /></span>
         </a>
       </div>
