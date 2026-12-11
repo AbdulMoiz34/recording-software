@@ -1,6 +1,6 @@
-// Taleem Lens — classroom recording server.
-// Runs on the school's admin laptop. Teachers' Chromebooks send their lesson
-// recordings here; they are filed in EDUCATION_SERVER on the chosen drive.
+// Taleem Lens — class recording server.
+// Runs on the academy's admin laptop. Each cabin's Chromebook sends its screen recording here;
+// files go to EDUCATION_SERVER/recordings/Cabin_NN/DD-MM-YYYY/HH-MM-SS.webm on the chosen drive.
 import './check-node.js'; // first: Node.js version check
 import express from 'express';
 import fs from 'node:fs';
@@ -52,17 +52,11 @@ function needAdmin(req, res, next) {
   req.admin = a;
   next();
 }
-function needTeacher(req, res, next) {
-  const t = S.currentTeacher(req);
-  if (!t) return err(res, 401, 'Please sign in with your teacher code.');
-  req.teacher = t;
-  next();
-}
-// Recording requests (create, piece, finish): the upload token, or the teacher's session
-function needUploader(req, res, next) {
-  const t = S.uploader(req);
-  if (!t) return err(res, 401, 'Please sign in with your teacher code.');
-  req.teacher = t;
+// Recording requests (start, piece, finish) come from a Chromebook set up for a cabin
+function needCabin(req, res, next) {
+  const c = S.cabinFrom(req);
+  if (!c) return err(res, 401, 'This Chromebook is not set up yet: enter the cabin number and the academy code.');
+  req.cabin = c;
   next();
 }
 // The recordings drive must be plugged in: otherwise 503, and the pieces wait on the Chromebook
@@ -95,15 +89,8 @@ app.post('/api/client-log', (req, res) => {
   res.json({ ok: true });
 });
 
-// What the teacher sign-in screen needs
-app.get('/api/public', (_req, res) => {
-  const s = cfg();
-  res.json({
-    schoolName: s.school.name,
-    teachers: s.teachers.filter((t) => t.active).map(({ id, name }) => ({ id, name })),
-    subjects: s.subjects, classes: s.classes, recording: s.recording,
-  });
-});
+// What the recording page needs
+app.get('/api/public', (_req, res) => res.json({ schoolName: cfg().school.name, recording: cfg().recording }));
 
 // =====================================================================
 // First start: setup wizard
@@ -111,6 +98,7 @@ app.get('/api/public', (_req, res) => {
 app.get('/api/drives', setupOrAdmin, async (_req, res) => res.json({ drives: await st.listDrives(), current: cfg().storagePath }));
 app.post('/api/check-folder', setupOrAdmin, async (req, res) => res.json(await st.checkFolder(String(req.body?.path || '').trim())));
 
+const validCode = (c) => /^[A-Za-z0-9]{4,20}$/.test(String(c || ''));
 app.post('/api/setup', async (req, res) => {
   if (cfg().configured) return err(res, 409, 'Taleem Lens is already set up.');
   if (!isLocal(req)) return err(res, 403, 'Run the setup on the admin laptop itself.');
@@ -118,39 +106,26 @@ app.post('/api/setup', async (req, res) => {
   const schoolName = String(b.schoolName || '').trim();
   const admin = b.admin || {};
   const storagePath = String(b.storagePath || '').trim();
-  const list = (v) => [...new Set((Array.isArray(v) ? v : []).map((x) => String(x).trim()).filter(Boolean))];
-  const subjects = list(b.subjects), classes = list(b.classes), teacherNames = list(b.teachers);
-
-  if (!schoolName) return err(res, 400, 'Enter the name of the school.');
+  if (!schoolName) return err(res, 400, 'Enter the name of the academy.');
   if (String(admin.username || '').trim().length < 3) return err(res, 400, 'The admin username needs at least 3 characters.');
   if (String(admin.password || '').length < 6) return err(res, 400, 'The admin password needs at least 6 characters.');
-  if (!subjects.length) return err(res, 400, 'Add at least one subject.');
-  if (!classes.length) return err(res, 400, 'Add at least one class.');
+  if (!validCode(b.academyCode)) return err(res, 400, 'The academy code needs 4 to 20 letters or digits.');
   const folder = await st.checkFolder(storagePath, { create: true });
   if (!folder.ok) return err(res, 400, 'Storage folder: ' + folder.error);
 
-  const created = [];
   const adminId = S.newId();
   S.update((s) => {
     s.school.name = schoolName;
     s.storagePath = path.resolve(storagePath);
-    s.subjects = subjects;
-    s.classes = classes;
     s.admins = [{ id: adminId, username: String(admin.username).trim().toLowerCase(), name: String(admin.name || admin.username).trim(), hash: S.hash(admin.password), createdAt: new Date().toISOString() }];
-    s.teachers = [];
-    for (const name of teacherNames) {
-      const pin = S.newPin();
-      const id = S.nextTeacherId();
-      s.teachers.push({ id, name, pin: S.hash(pin), active: true, createdAt: new Date().toISOString() });
-      created.push({ id, name, pin });
-    }
+    s.academyCode = S.hash(String(b.academyCode));
     if (b.backupPath) s.backup = { enabled: true, path: path.resolve(String(b.backupPath)) };
     s.configured = true;
   });
   st.useStorage(cfg().storagePath);
-  st.log(`SETUP completed for "${schoolName}" — storage ${cfg().storagePath}, ${created.length} teacher(s)`);
+  st.log(`SETUP completed for "${schoolName}" — storage ${cfg().storagePath}`);
   S.setSession(req, res, 'admin', adminId);
-  res.json({ ok: true, teachers: created });
+  res.json({ ok: true });
 });
 
 // =====================================================================
@@ -171,76 +146,83 @@ app.post('/api/admin/login', (req, res) => {
 app.post('/api/admin/logout', (_req, res) => { S.clearSession(res, 'admin'); res.json({ ok: true }); });
 app.get('/api/admin/me', needAdmin, (req, res) => res.json({ id: req.admin.id, username: req.admin.username, name: req.admin.name }));
 
-app.post('/api/teacher/login', (req, res) => {
-  // Two limits: 5 wrong codes from one device, and 20 for one teacher from all devices together
-  // (a 4-digit code must not be guessable by moving between Chromebooks).
-  const id = String(req.body?.teacherId || '').slice(0, 40);
-  const key = 'teacher:' + ip(req) + ':' + id, all = 'teacher-all:' + id;
+// A Chromebook is set up once: cabin number + academy code → a token it keeps.
+// Wrong codes: 5 per device, then a pause; 30 from all devices together, then a pause for everyone.
+app.post('/api/cabin/join', (req, res) => {
+  const key = 'join:' + ip(req), all = 'join-all';
   const wait = Math.max(S.blocked(key), S.blocked(all));
   if (wait) return err(res, 429, `Too many wrong codes. Try again in ${wait} seconds.`);
-  const t = cfg().teachers.find((x) => x.id === id && x.active);
-  if (!t || !S.verify(String(req.body?.pin || ''), t.pin)) { S.failed(key); S.failed(all, 20); return err(res, 401, 'Wrong code. Ask the administrator if you forgot it.'); }
-  S.succeeded(key); S.succeeded(all);
-  S.setSession(req, res, 'teacher', t.id);
-  res.json({ ok: true, teacher: { id: t.id, name: t.name, uploadToken: S.uploadToken(t.id) } });
+  const cabin = S.cabinName(req.body?.cabin);
+  if (!cabin) return err(res, 400, 'Enter the cabin number (1 to 999).');
+  if (!S.verify(String(req.body?.code || ''), cfg().academyCode)) { S.failed(key); S.failed(all, 30); return err(res, 401, 'Wrong academy code. Ask the administrator.'); }
+  S.succeeded(key);
+  st.log(`CABIN set up: ${cabin} on ${ip(req)}`);
+  res.json({ ok: true, cabin, label: S.cabinLabel(cabin), token: S.cabinToken(cabin) });
 });
-app.post('/api/teacher/logout', (_req, res) => { S.clearSession(res, 'teacher'); res.json({ ok: true }); });
-app.get('/api/teacher/me', needTeacher, (req, res) => res.json({ id: req.teacher.id, name: req.teacher.name, uploadToken: S.uploadToken(req.teacher.id) }));
+// Is this Chromebook's token still valid? (the academy code may have been changed)
+app.get('/api/cabin/me', needCabin, (req, res) => res.json({ cabin: req.cabin, label: S.cabinLabel(req.cabin) }));
 
 // =====================================================================
-// Recording (teachers)
+// Recording (cabins)
 // =====================================================================
-app.post('/api/segments', needUploader, needStorage, async (req, res) => {
-  const { segmentId, subject, className, sessionId, startedAt } = req.body || {};
-  if (!segmentId || !subject || !className) return err(res, 400, 'missing fields');
-  const known = st.findLesson(String(segmentId));
+app.post('/api/segments', needCabin, needStorage, async (req, res) => {
+  const { segmentId, sessionId, startedAt } = req.body || {};
+  if (!segmentId) return err(res, 400, 'missing fields');
+  const known = st.findRecording(String(segmentId));
   if (known) return res.json({ segmentId, path: 'recordings/' + known.relPath, nextSeq: known.nextSeq });
-  // The Chromebook's start time files the lesson (it may be sent hours later). Its clock may be
+  // The Chromebook's start time names the file (it may be sent hours later). Its clock may be
   // wrong: each request carries it (X-Client-Time), and the difference with this laptop's clock
   // corrects the start time. Under 2 minutes is ignored (network delay).
   const sentAt = Number(req.headers['x-client-time']);
   const skew = Number.isFinite(sentAt) && Math.abs(Date.now() - sentAt) > 120_000 && Math.abs(Date.now() - sentAt) < 365 * 86400e3 ? Date.now() - sentAt : 0;
   const when = (Number.isFinite(Number(startedAt)) ? Number(startedAt) : Date.parse(startedAt)) + skew;
   const plausible = Number.isFinite(when) && when > Date.now() - 30 * 86400e3 && when < Date.now() + 10 * 60e3;
-  const l = await st.createLesson({ id: String(segmentId), sessionId, teacher: req.teacher, subject: String(subject), className: String(className), when: new Date(plausible ? when : Date.now()) });
+  const l = await st.createRecording({ id: String(segmentId), sessionId, cabin: req.cabin, when: new Date(plausible ? when : Date.now()) });
   res.json({ segmentId, path: 'recordings/' + l.relPath, nextSeq: 0 });
 });
 
-app.post('/api/segments/:id/chunks/:seq', needUploader, needStorage, express.raw({ type: '*/*', limit: '100mb' }), async (req, res) => {
+app.post('/api/segments/:id/chunks/:seq', needCabin, needStorage, express.raw({ type: '*/*', limit: '100mb' }), async (req, res) => {
   const seq = Number(req.params.seq);
   if (!Number.isInteger(seq) || seq < 0) return err(res, 400, 'bad piece number');
   if (!Buffer.isBuffer(req.body) || !req.body.length) return err(res, 400, 'empty piece');
-  const l = st.findLesson(req.params.id);
-  const r = l && l.teacherId === req.teacher.id ? await st.addChunk(l.id, seq, req.body) : { unknown: true };
+  const l = st.findRecording(req.params.id);
+  const r = l && l.cabin === req.cabin ? await st.addChunk(l.id, seq, req.body) : { unknown: true };
   // A piece that cannot be placed is kept aside, never thrown away
   if (r.unknown) {
-    await st.saveOrphan(req.params.id, seq, req.body, req.teacher.id, !l ? 'unknown lesson' : l.teacherId !== req.teacher.id ? `lesson belongs to ${l.teacherId}` : 'piece count unknown (index rebuilt)');
+    await st.saveOrphan(req.params.id, seq, req.body, req.cabin, !l ? 'unknown recording' : l.cabin !== req.cabin ? `recording belongs to ${l.cabin}` : 'piece count unknown (index rebuilt)');
     return res.json({ ok: true, orphaned: true });
   }
   if (r.outOfOrder) return res.status(409).json({ error: 'out of order', expected: r.expected });
   res.json({ ok: true, ...r });
 });
 
-app.post('/api/segments/:id/finish', needUploader, needStorage, async (req, res) => {
-  const l = st.findLesson(req.params.id);
+app.post('/api/segments/:id/finish', needCabin, needStorage, async (req, res) => {
+  const l = st.findRecording(req.params.id);
   if (!l) return res.json({ ok: true, alreadyFinished: true });
-  if (l.teacherId !== req.teacher.id) { st.log(`IGNORED finish of ${req.params.id} sent by ${req.teacher.id}`); return res.json({ ok: true, ignored: true }); }
+  if (l.cabin !== req.cabin) { st.log(`IGNORED finish of ${req.params.id} sent by ${req.cabin}`); return res.json({ ok: true, ignored: true }); }
   // durationSec is null when the page closed the file after a crash: computed from the pieces' times
   const d = req.body?.durationSec;
-  res.json({ ok: true, path: await st.finishLesson(l.id, d == null ? null : Number(d) || 0, d == null ? 'recovered after an interruption' : '') });
+  res.json({ ok: true, path: await st.finishRecording(l.id, d == null ? null : Number(d) || 0, d == null ? 'recovered after an interruption' : '') });
 });
 
 // =====================================================================
 // Dashboard (admins)
 // =====================================================================
-// One page of lessons, filtered by the server: ?limit=50&offset=0&q=&subject=&className=&date=&hidden=visible|all|only
+// One page of recordings, filtered by the server: ?cabin=Cabin_03&date=2026-12-11&limit=50&offset=0&hidden=visible|all|only
 app.get('/api/recordings', needAdmin, (req, res) => {
   const q = req.query;
-  const str = (v) => (typeof v === 'string' ? v.slice(0, 200) : '');
   const limit = Math.max(1, Math.min(500, Number(q.limit) || 50));
   const offset = Math.max(0, Number(q.offset) || 0);
   const hidden = ['visible', 'all', 'only'].includes(q.hidden) ? q.hidden : 'visible';
-  res.json(st.listLessons({ q: str(q.q), subject: str(q.subject), className: str(q.className), date: str(q.date), teacherId: str(q.teacherId), hidden }, limit, offset));
+  const cabin = S.cabinName(q.cabin) || '';
+  const dateKey = /^\d{4}-\d{2}-\d{2}$/.test(String(q.date)) ? q.date : '';
+  res.json(st.listRecordings({ cabin, dateKey, hidden }, limit, offset));
+});
+
+// One day, per cabin: files, time recorded, recording now (?date=2026-12-11, default today)
+app.get('/api/cabins/day', needAdmin, (req, res) => {
+  const dateKey = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date)) ? req.query.date : st.todayKey();
+  res.json({ date: dateKey, cabins: st.daySummary(dateKey) });
 });
 
 // Compare the index with the drive now (files moved or deleted by hand in File Explorer)
@@ -250,17 +232,17 @@ app.post('/api/recordings/rescan', needAdmin, needStorage, async (req, res) => {
 });
 
 const liveView = (l) => ({
-  teacherName: l.teacherName, subject: l.subject, className: l.className, path: 'recordings/' + l.relPath + '.part',
+  cabin: l.cabin, path: 'recordings/' + l.relPath + '.part', file: l.relPath.split('/').pop(),
   bytes: l.bytes, startedAt: l.startedAt, secondsSinceLastChunk: Math.round((Date.now() - l.lastChunkAt) / 1000),
 });
-app.get('/api/live', needAdmin, (_req, res) => res.json(st.liveLessons().map(liveView)));
+app.get('/api/live', needAdmin, (_req, res) => res.json(st.liveRecordings().map(liveView)));
 
 app.get('/api/storage', needAdmin, async (_req, res) => {
-  const s = st.stats() || { count: 0, used: 0, teachers: 0, timedSec: 0, timedBytes: 0 };
+  const s = st.stats() || { count: 0, used: 0, cabins: 0, timedSec: 0, timedBytes: 0 };
   let free = null, total = null;
   try { const d = await fsp.statfs(st.P.root); free = d.bavail * d.bsize; total = d.blocks * d.bsize; } catch {}
   res.json({
-    root: st.P.root, used: s.used, count: s.count, teachers: s.teachers, freeOnDisk: free, capacity: total,
+    root: st.P.root, used: s.used, count: s.count, cabins: s.cabins, freeOnDisk: free, capacity: total,
     recordedHours: s.timedSec / 3600, bytesPerHour: s.timedSec ? (s.timedBytes / s.timedSec) * 3600 : null,
     driveMissing: !st.available, indexing: st.indexing,
   });
@@ -278,7 +260,7 @@ app.post('/api/recordings/hide', needAdmin, async (req, res) => {
 app.post('/api/recordings/delete', needAdmin, async (req, res) => {
   const abs = st.resolveRecording(req.body?.path);
   if (!abs) return err(res, 404, 'not found');
-  if (st.liveLessons().some((l) => st.partPath(l) === abs)) return err(res, 409, 'This lesson is being recorded right now.');
+  if (st.liveRecordings().some((l) => st.partPath(l) === abs)) return err(res, 409, 'This file is being recorded right now.');
   await st.moveToTrash(abs, `DELETE (by ${req.admin.username})`);
   res.json({ ok: true });
 });
@@ -295,30 +277,26 @@ app.get('/api/settings', needAdmin, (_req, res) => res.json(S.publicSettings()))
 
 app.put('/api/settings/general', needAdmin, (req, res) => {
   const b = req.body || {};
-  const list = (v) => [...new Set((Array.isArray(v) ? v : []).map((x) => String(x).trim()).filter(Boolean))];
-  if (b.subjects && !list(b.subjects).length) return err(res, 400, 'Keep at least one subject.');
-  if (b.classes && !list(b.classes).length) return err(res, 400, 'Keep at least one class.');
   S.update((s) => {
     if (b.schoolName != null && String(b.schoolName).trim()) s.school.name = String(b.schoolName).trim();
-    if (b.subjects) s.subjects = list(b.subjects);
-    if (b.classes) s.classes = list(b.classes);
-    if (b.recording) {
-      const m = Number(b.recording.segmentMinutes);
-      if ([10, 15, 20, 30, 45, 60].includes(m)) s.recording.segmentMinutes = m;
-      if (['standard', 'economy'].includes(b.recording.quality)) s.recording.quality = b.recording.quality;
-    }
-    if (b.retention) {
-      s.retention.days = Math.max(0, Math.min(3650, Math.round(Number(b.retention.days) || 0)));
-      s.retention.trashDays = Math.max(1, Math.min(365, Math.round(Number(b.retention.trashDays) || 30)));
-    }
+    if (['class', 'smooth'].includes(b.recording?.quality)) s.recording.quality = b.recording.quality;
   });
   st.log(`SETTINGS updated by ${req.admin.username}`);
   res.json(S.publicSettings());
 });
 
+// New academy code. Chromebooks already set up keep working, unless "disconnect" is asked:
+// then every Chromebook must enter the new code once (e.g. the old code was given to someone).
+app.put('/api/settings/academy-code', needAdmin, (req, res) => {
+  if (!validCode(req.body?.code)) return err(res, 400, 'The academy code needs 4 to 20 letters or digits.');
+  S.update((s) => { s.academyCode = S.hash(String(req.body.code)); if (req.body.disconnect) s.codeVersion = (s.codeVersion || 0) + 1; });
+  st.log(`ACADEMY CODE changed by ${req.admin.username}${req.body.disconnect ? ' — every Chromebook must enter it again' : ''}`);
+  res.json({ ok: true });
+});
+
 app.put('/api/settings/storage', needAdmin, async (req, res) => {
   const target = String(req.body?.path || '').trim();
-  if (st.liveLessons().length) return err(res, 409, 'A lesson is being recorded. Change the folder when nobody is recording.');
+  if (st.liveRecordings().length) return err(res, 409, 'A cabin is recording. Change the folder when nobody is recording.');
   const check = await st.checkFolder(target, { create: true });
   if (!check.ok) return err(res, 400, check.error);
   const before = st.P.root;
@@ -342,40 +320,6 @@ app.put('/api/settings/backup', needAdmin, async (req, res) => {
   res.json(S.publicSettings());
 });
 app.post('/api/backup/run', needAdmin, async (_req, res) => res.json(await jobs.runBackup()));
-
-// ---- teachers ----
-app.post('/api/teachers', needAdmin, (req, res) => {
-  const name = String(req.body?.name || '').trim();
-  if (!name) return err(res, 400, 'Enter the teacher name.');
-  const pin = S.newPin();
-  let id;
-  S.update((s) => { id = S.nextTeacherId(); s.teachers.push({ id, name, pin: S.hash(pin), active: true, createdAt: new Date().toISOString() }); });
-  st.log(`TEACHER added: ${name} (${id}) by ${req.admin.username}`);
-  res.json({ id, name, pin });
-});
-app.put('/api/teachers/:id', needAdmin, (req, res) => {
-  const t = cfg().teachers.find((x) => x.id === req.params.id);
-  if (!t) return err(res, 404, 'not found');
-  S.update(() => {
-    if (req.body?.name != null && String(req.body.name).trim()) t.name = String(req.body.name).trim();
-    if (req.body?.active != null) { if (t.active && !req.body.active) S.endSessions(t); t.active = !!req.body.active; }
-  });
-  res.json({ ok: true });
-});
-app.post('/api/teachers/:id/reset-pin', needAdmin, (req, res) => {
-  const t = cfg().teachers.find((x) => x.id === req.params.id);
-  if (!t) return err(res, 404, 'not found');
-  const pin = S.newPin();
-  S.update(() => { t.pin = S.hash(pin); S.endSessions(t); }); // the old code's sessions end
-  st.log(`TEACHER code reset: ${t.name} (${t.id}) by ${req.admin.username}`);
-  res.json({ id: t.id, name: t.name, pin });
-});
-app.delete('/api/teachers/:id', needAdmin, (req, res) => {
-  if (st.liveLessons().some((l) => l.teacherId === req.params.id)) return err(res, 409, 'This teacher is recording right now.');
-  S.update((s) => { s.teachers = s.teachers.filter((x) => x.id !== req.params.id); });
-  st.log(`TEACHER removed: ${req.params.id} by ${req.admin.username} (recordings kept)`);
-  res.json({ ok: true });
-});
 
 // ---- administrators ----
 app.post('/api/admins', needAdmin, (req, res) => {
@@ -443,9 +387,9 @@ app.get('/api/system', needAdmin, async (_req, res) => {
   res.json({
     version: VERSION, hostname: os.hostname(), uptimeSec: Math.round((Date.now() - STARTED) / 1000),
     storage: { path: st.P.root, ...disk }, backup: { ...cfg().backup, ...jobs.status.backup },
-    retention: { ...cfg().retention, ...jobs.status.retention }, network: network(),
+    trash: { days: jobs.TRASH_DAYS, ...jobs.status.trash }, network: network(),
     lastRecording: s?.lastSaved || null,
-    live: st.liveLessons().length,
+    live: st.liveRecordings().length,
     index: { available: st.available, building: st.indexing, lastSync: st.lastSync() || null },
     dataFolder: S.DATA_DIR,
   });

@@ -1,4 +1,4 @@
-// The lesson index: system_logs/index.db (SQLite, built into Node.js) on the recordings drive.
+// The recordings index: system_logs/index.db (SQLite, built into Node.js) on the recordings drive.
 // It is an INDEX of the files, not the truth: the videos and their lesson_NNN.json details are.
 // Lost or damaged → rebuilt from the files (store.js: syncIndex). Only this server opens it.
 import fs from 'node:fs';
@@ -10,22 +10,17 @@ let q = null; // prepared statements of the open database
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE IF NOT EXISTS lessons (
-  rel_path      TEXT PRIMARY KEY,   -- 2026/December/Teacher_001/Mathematics/Class_6A/2026-12-11/lesson_001.webm
+CREATE TABLE IF NOT EXISTS recordings (
+  rel_path      TEXT PRIMARY KEY,   -- Cabin_03/11-12-2026/09-00-04.webm
   segment_id    TEXT UNIQUE,        -- the Chromebook's id for this file (NULL: found on the drive, unknown)
   session_id    TEXT,
-  year          TEXT NOT NULL,
-  month         TEXT NOT NULL,
-  date          TEXT NOT NULL,
-  teacher_id    TEXT NOT NULL,
-  teacher_name  TEXT NOT NULL DEFAULT '',
-  subject       TEXT NOT NULL DEFAULT '',
-  class_name    TEXT NOT NULL DEFAULT '',
+  cabin         TEXT NOT NULL,      -- Cabin_03
+  date_key      TEXT NOT NULL,      -- 2026-12-11 (sorts and filters; folders show 11-12-2026)
   started_at    TEXT NOT NULL,
   last_chunk_at INTEGER NOT NULL,   -- ms
   closed_at     INTEGER,
-  duration_sec  INTEGER,            -- from the teacher's page; NULL = computed from the pieces' times
-  by_teacher    INTEGER NOT NULL DEFAULT 0,
+  duration_sec  INTEGER,            -- from the Chromebook; NULL = computed from the pieces' times
+  by_client     INTEGER NOT NULL DEFAULT 0,
   note          TEXT NOT NULL DEFAULT '',
   bytes         INTEGER NOT NULL DEFAULT 0,
   next_seq      INTEGER,            -- next piece expected; NULL = unknown (rebuilt): late pieces are kept aside
@@ -33,28 +28,24 @@ CREATE TABLE IF NOT EXISTS lessons (
   hidden        INTEGER NOT NULL DEFAULT 0,
   backup_bytes  INTEGER             -- size last copied to the backup drive
 );
-CREATE INDEX IF NOT EXISTS lessons_started ON lessons (started_at DESC);
-CREATE INDEX IF NOT EXISTS lessons_status ON lessons (status, last_chunk_at);
-CREATE INDEX IF NOT EXISTS lessons_teacher ON lessons (teacher_id);
-CREATE INDEX IF NOT EXISTS lessons_subject ON lessons (subject);
-CREATE INDEX IF NOT EXISTS lessons_class ON lessons (class_name);
-CREATE INDEX IF NOT EXISTS lessons_date ON lessons (date);
+CREATE INDEX IF NOT EXISTS rec_cabin_date ON recordings (cabin, date_key);
+CREATE INDEX IF NOT EXISTS rec_date ON recordings (date_key);
+CREATE INDEX IF NOT EXISTS rec_started ON recordings (started_at DESC);
+CREATE INDEX IF NOT EXISTS rec_status ON recordings (status, last_chunk_at);
 `;
-const VERSION = '1';
+const VERSION = '2';
 
-const COLS = ['rel_path', 'segment_id', 'session_id', 'year', 'month', 'date', 'teacher_id', 'teacher_name', 'subject', 'class_name',
-  'started_at', 'last_chunk_at', 'closed_at', 'duration_sec', 'by_teacher', 'note', 'bytes', 'next_seq', 'status', 'hidden'];
+const COLS = ['rel_path', 'segment_id', 'session_id', 'cabin', 'date_key', 'started_at', 'last_chunk_at', 'closed_at',
+  'duration_sec', 'by_client', 'note', 'bytes', 'next_seq', 'status', 'hidden'];
 
-const toLesson = (r) => r && {
-  relPath: r.rel_path, id: r.segment_id, sessionId: r.session_id, year: r.year, month: r.month, date: r.date,
-  teacherId: r.teacher_id, teacherName: r.teacher_name, subject: r.subject, className: r.class_name,
+const toRec = (r) => r && {
+  relPath: r.rel_path, id: r.segment_id, sessionId: r.session_id, cabin: r.cabin, dateKey: r.date_key,
   startedAt: r.started_at, lastChunkAt: r.last_chunk_at, closedAt: r.closed_at, durationSec: r.duration_sec,
-  byTeacher: !!r.by_teacher, note: r.note, bytes: r.bytes, nextSeq: r.next_seq, status: r.status, hidden: !!r.hidden,
+  byClient: !!r.by_client, note: r.note, bytes: r.bytes, nextSeq: r.next_seq, status: r.status, hidden: !!r.hidden,
   backupBytes: r.backup_bytes,
 };
-const toRow = (l) => [l.relPath, l.id ?? null, l.sessionId ?? null, l.year, l.month, l.date, l.teacherId, l.teacherName || '',
-  l.subject || '', l.className || '', l.startedAt, l.lastChunkAt, l.closedAt ?? null, l.durationSec ?? null, l.byTeacher ? 1 : 0,
-  l.note || '', l.bytes || 0, l.nextSeq ?? null, l.status, l.hidden ? 1 : 0];
+const toRow = (l) => [l.relPath, l.id ?? null, l.sessionId ?? null, l.cabin, l.dateKey, l.startedAt, l.lastChunkAt,
+  l.closedAt ?? null, l.durationSec ?? null, l.byClient ? 1 : 0, l.note || '', l.bytes || 0, l.nextSeq ?? null, l.status, l.hidden ? 1 : 0];
 
 function moveAside(file, why, log) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -71,6 +62,10 @@ function connect(file) {
   d.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000;');
   const check = Object.values(d.prepare('PRAGMA quick_check').get())[0];
   if (check !== 'ok') { d.close(); throw new Error('integrity check: ' + check); }
+  const v = d.prepare("SELECT name FROM sqlite_master WHERE name = 'meta'").get()
+    ? d.prepare("SELECT value FROM meta WHERE key = 'version'").get()?.value : null;
+  if (v && v !== VERSION) d.exec('DROP TABLE IF EXISTS lessons; DROP TABLE IF EXISTS recordings; DELETE FROM meta;'); // older layout: rebuilt from the files
+  d.exec('DROP TABLE IF EXISTS lessons;');
   d.exec(SCHEMA);
   return d;
 }
@@ -99,22 +94,21 @@ export function close() {
 
 function prepare() {
   q = {
-    insert: db.prepare(`INSERT OR IGNORE INTO lessons (${COLS.join(', ')}) VALUES (${COLS.map(() => '?').join(', ')})`),
-    bySegment: db.prepare('SELECT * FROM lessons WHERE segment_id = ?'),
-    byRel: db.prepare('SELECT * FROM lessons WHERE rel_path = ?'),
-    piece: db.prepare('UPDATE lessons SET next_seq = next_seq + 1, bytes = bytes + ?, last_chunk_at = ? WHERE segment_id = ?'),
-    finish: db.prepare('UPDATE lessons SET status = ?, closed_at = ?, duration_sec = ?, note = ?, by_teacher = ? WHERE segment_id = ?'),
-    hidden: db.prepare('UPDATE lessons SET hidden = ? WHERE rel_path = ?'),
-    remove: db.prepare('DELETE FROM lessons WHERE rel_path = ?'),
-    open: db.prepare("SELECT * FROM lessons WHERE status = 'open'"),
-    staleOpen: db.prepare("SELECT * FROM lessons WHERE status = 'open' AND last_chunk_at < ?"),
-    closedBefore: db.prepare("SELECT * FROM lessons WHERE status = 'closed' AND last_chunk_at < ?"),
-    needBackup: db.prepare("SELECT * FROM lessons WHERE status = 'closed' AND bytes > 0 AND (backup_bytes IS NULL OR backup_bytes <> bytes)"),
-    backedUp: db.prepare('UPDATE lessons SET backup_bytes = ? WHERE rel_path = ?'),
-    resetBackup: db.prepare('UPDATE lessons SET backup_bytes = NULL'),
-    all: db.prepare('SELECT rel_path, status, bytes, closed_at, last_chunk_at FROM lessons'),
-    setBytes: db.prepare('UPDATE lessons SET bytes = ? WHERE rel_path = ?'),
-    markClosed: db.prepare("UPDATE lessons SET status = 'closed', closed_at = ? WHERE rel_path = ?"),
+    insert: db.prepare(`INSERT OR IGNORE INTO recordings (${COLS.join(', ')}) VALUES (${COLS.map(() => '?').join(', ')})`),
+    bySegment: db.prepare('SELECT * FROM recordings WHERE segment_id = ?'),
+    byRel: db.prepare('SELECT * FROM recordings WHERE rel_path = ?'),
+    piece: db.prepare('UPDATE recordings SET next_seq = next_seq + 1, bytes = bytes + ?, last_chunk_at = ? WHERE segment_id = ?'),
+    finish: db.prepare('UPDATE recordings SET status = ?, closed_at = ?, duration_sec = ?, note = ?, by_client = ? WHERE segment_id = ?'),
+    hidden: db.prepare('UPDATE recordings SET hidden = ? WHERE rel_path = ?'),
+    remove: db.prepare('DELETE FROM recordings WHERE rel_path = ?'),
+    open: db.prepare("SELECT * FROM recordings WHERE status = 'open'"),
+    staleOpen: db.prepare("SELECT * FROM recordings WHERE status = 'open' AND last_chunk_at < ?"),
+    needBackup: db.prepare("SELECT * FROM recordings WHERE status = 'closed' AND bytes > 0 AND (backup_bytes IS NULL OR backup_bytes <> bytes)"),
+    backedUp: db.prepare('UPDATE recordings SET backup_bytes = ? WHERE rel_path = ?'),
+    resetBackup: db.prepare('UPDATE recordings SET backup_bytes = NULL'),
+    all: db.prepare('SELECT rel_path, status, bytes, closed_at, last_chunk_at FROM recordings'),
+    setBytes: db.prepare('UPDATE recordings SET bytes = ? WHERE rel_path = ?'),
+    markClosed: db.prepare("UPDATE recordings SET status = 'closed', closed_at = ? WHERE rel_path = ?"),
     getMeta: db.prepare('SELECT value FROM meta WHERE key = ?'),
     setMeta: db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'),
   };
@@ -130,16 +124,15 @@ export function transaction(fn) {
 }
 
 export const insert = (l) => q.insert.run(...toRow(l)).changes > 0;
-export const bySegment = (id) => toLesson(q.bySegment.get(String(id)));
-export const byRel = (rel) => toLesson(q.byRel.get(rel));
+export const bySegment = (id) => toRec(q.bySegment.get(String(id)));
+export const byRel = (rel) => toRec(q.byRel.get(rel));
 export const addPiece = (id, size, at) => q.piece.run(size, at, id);
-export const finish = (l) => q.finish.run(l.status, l.closedAt ?? null, l.durationSec ?? null, l.note || '', l.byTeacher ? 1 : 0, l.id);
+export const finish = (l) => q.finish.run(l.status, l.closedAt ?? null, l.durationSec ?? null, l.note || '', l.byClient ? 1 : 0, l.id);
 export const setHidden = (rel, hidden) => q.hidden.run(hidden ? 1 : 0, rel).changes > 0;
 export const remove = (rel) => q.remove.run(rel);
-export const openLessons = () => q.open.all().map(toLesson);
-export const staleOpen = (before) => q.staleOpen.all(before).map(toLesson);
-export const closedBefore = (before) => q.closedBefore.all(before).map(toLesson);
-export const needBackup = () => q.needBackup.all().map(toLesson);
+export const openRecordings = () => q.open.all().map(toRec);
+export const staleOpen = (before) => q.staleOpen.all(before).map(toRec);
+export const needBackup = () => q.needBackup.all().map(toRec);
 export const backedUp = (rel, bytes) => q.backedUp.run(bytes, rel);
 export const resetBackup = () => q.resetBackup.run();
 export const allBrief = () => q.all.all();
@@ -147,45 +140,48 @@ export const setBytes = (rel, bytes) => q.setBytes.run(bytes, rel);
 export const markClosed = (rel, at) => q.markClosed.run(at, rel);
 
 // ---- the dashboard ----
-// Only lessons with data are listed: an empty file (started, no piece yet, or waiting for late
-// pieces) appears as soon as its first piece arrives. Lessons in progress also show in "Live now".
+// Only recordings with data are listed: an empty file (just started, or waiting for late
+// pieces) appears with its first piece. Recordings in progress also show in "Recording now".
 const LISTED = '(bytes > 0)';
+// closed without the Chromebook's own duration (interrupted): computed from the pieces' times
+const DURATION = 'COALESCE(duration_sec, MAX(0, last_chunk_at / 1000 - unixepoch(started_at)))';
 
-function where({ q: text = '', subject = '', className = '', date = '', teacherId = '', hidden = 'visible' }) {
+function where({ cabin = '', dateKey = '', hidden = 'visible' }) {
   const c = [LISTED], p = [];
   if (hidden === 'visible') c.push('hidden = 0');
   if (hidden === 'only') c.push('hidden = 1');
-  if (subject) { c.push('subject = ?'); p.push(subject); }
-  if (className) { c.push('class_name = ?'); p.push(className); }
-  if (date) { c.push('date = ?'); p.push(date); }
-  if (teacherId) { c.push('teacher_id = ?'); p.push(teacherId); }
-  if (text) {
-    const like = '%' + String(text).replace(/[\\%_]/g, (m) => '\\' + m) + '%';
-    c.push("(teacher_name LIKE ? ESCAPE '\\' OR teacher_id LIKE ? ESCAPE '\\')");
-    p.push(like, like);
-  }
+  if (cabin) { c.push('cabin = ?'); p.push(cabin); }
+  if (dateKey) { c.push('date_key = ?'); p.push(dateKey); }
   return { sql: 'WHERE ' + c.join(' AND '), p };
 }
 
 export function list(filter = {}, limit = 50, offset = 0) {
   const w = where(filter);
-  const items = db.prepare(`SELECT * FROM lessons ${w.sql} ORDER BY started_at DESC, rel_path DESC LIMIT ? OFFSET ?`).all(...w.p, limit, offset).map(toLesson);
-  const total = db.prepare(`SELECT COUNT(*) n FROM lessons ${w.sql}`).get(...w.p).n;
+  const items = db.prepare(`SELECT * FROM recordings ${w.sql} ORDER BY started_at DESC, rel_path DESC LIMIT ? OFFSET ?`).all(...w.p, limit, offset).map(toRec);
+  const total = db.prepare(`SELECT COUNT(*) n FROM recordings ${w.sql}`).get(...w.p).n;
   const hw = where({ ...filter, hidden: 'only' });
-  const hiddenCount = db.prepare(`SELECT COUNT(*) n FROM lessons ${hw.sql}`).get(...hw.p).n;
+  const hiddenCount = db.prepare(`SELECT COUNT(*) n FROM recordings ${hw.sql}`).get(...hw.p).n;
   return { items, total, hiddenCount };
 }
 
-export function facets() {
-  const col = (c, order = 'ASC', max = 500) => db.prepare(`SELECT DISTINCT ${c} v FROM lessons WHERE ${LISTED} AND ${c} <> '' ORDER BY v ${order} LIMIT ${max}`).all().map((r) => r.v);
-  return { subjects: col('subject'), classes: col('class_name'), dates: col('date', 'DESC', 120) };
+// Choices for the filters: every cabin, and the days that have recordings (for that cabin)
+export function facets(cabin = '') {
+  const cabins = db.prepare(`SELECT DISTINCT cabin v FROM recordings WHERE ${LISTED} ORDER BY v`).all().map((r) => r.v);
+  const dates = (cabin
+    ? db.prepare(`SELECT DISTINCT date_key v FROM recordings WHERE ${LISTED} AND cabin = ? ORDER BY v DESC LIMIT 400`).all(cabin)
+    : db.prepare(`SELECT DISTINCT date_key v FROM recordings WHERE ${LISTED} ORDER BY v DESC LIMIT 400`).all()).map((r) => r.v);
+  return { cabins, dates };
+}
+
+// One day, per cabin: number of files, time recorded, size, last activity
+export function day(dateKey) {
+  return db.prepare(`SELECT cabin, COUNT(*) files, COALESCE(SUM(${DURATION}), 0) seconds, COALESCE(SUM(bytes), 0) bytes, MAX(last_chunk_at) last
+    FROM recordings WHERE ${LISTED} AND date_key = ? GROUP BY cabin ORDER BY cabin`).all(dateKey);
 }
 
 export function stats() {
-  const a = db.prepare(`SELECT COUNT(*) count, COALESCE(SUM(bytes), 0) used, COUNT(DISTINCT teacher_id) teachers FROM lessons WHERE ${LISTED}`).get();
-  // closed without the teacher's own duration (interrupted): computed from the pieces' times
-  const dur = "COALESCE(duration_sec, MAX(0, last_chunk_at / 1000 - unixepoch(started_at)))";
-  const t = db.prepare(`SELECT COALESCE(SUM(${dur}), 0) sec, COALESCE(SUM(bytes), 0) bytes FROM lessons WHERE status = 'closed' AND bytes > 0 AND ${dur} > 5`).get();
-  const last = db.prepare("SELECT MAX(started_at) v FROM lessons WHERE status = 'closed' AND bytes > 0").get().v;
-  return { count: a.count, used: a.used, teachers: a.teachers, timedSec: t.sec, timedBytes: t.bytes, lastSaved: last };
+  const a = db.prepare(`SELECT COUNT(*) count, COALESCE(SUM(bytes), 0) used, COUNT(DISTINCT cabin) cabins FROM recordings WHERE ${LISTED}`).get();
+  const t = db.prepare(`SELECT COALESCE(SUM(${DURATION}), 0) sec, COALESCE(SUM(bytes), 0) bytes FROM recordings WHERE status = 'closed' AND bytes > 0 AND ${DURATION} > 5`).get();
+  const last = db.prepare("SELECT MAX(started_at) v FROM recordings WHERE status = 'closed' AND bytes > 0").get().v;
+  return { count: a.count, used: a.used, cabins: a.cabins, timedSec: t.sec, timedBytes: t.bytes, lastSaved: last };
 }
