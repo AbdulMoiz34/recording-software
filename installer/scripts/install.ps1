@@ -39,8 +39,11 @@ try {
   New-Item -ItemType Directory -Force -Path $Dest, "$Dest\data" | Out-Null
   foreach ($part in 'app', 'node', 'scripts', 'docs') {
     if (Test-Path "$Source\$part") {
-      robocopy "$Source\$part" "$Dest\$part" /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
-      if ($LASTEXITCODE -ge 8) { throw "Copy failed for $part (robocopy code $LASTEXITCODE)" }
+      # /R:3 /W:2: a locked file (antivirus, a program still running) is retried 3 times, 2 s apart,
+      # then reported. (robocopy's default is 1 million retries 30 s apart: the install looked frozen.)
+      Write-Host "    $part…"
+      robocopy "$Source\$part" "$Dest\$part" /MIR /R:3 /W:2 /NFL /NDL /NJH /NJS /NP | Out-Null
+      if ($LASTEXITCODE -ge 8) { throw "Copy failed for $part (robocopy code $LASTEXITCODE): a file may be locked. Close Taleem Lens windows, wait a minute (antivirus scan) and run INSTALL.bat again." }
     }
   }
   foreach ($f in 'INSTALL.bat', 'UNINSTALL.bat', 'RESET-ADMIN.bat', 'README.txt', 'taleem-lens.ico') {
