@@ -8,67 +8,63 @@
 <p class="sub">Open the <b>Taleem Lens</b> shortcut on the admin laptop desktop, then sign in with your administrator username and password.</p>
 
 <div class="toc"><b>Contents</b><ol>
-<li><a href="#dash">Dashboard: watch lessons</a></li><li><a href="#teachers">Teachers and codes</a></li><li><a href="#school">Subjects and classes</a></li>
-<li><a href="#rec">Recording settings and clean-up</a></li><li><a href="#storage">Storage and backup</a></li><li><a href="#admins">Administrators</a></li>
-<li><a href="#system">System page</a></li><li><a href="#daily">Good habits</a></li></ol></div>
+<li><a href="#dash">Dashboard: watch recordings by cabin and date</a></li><li><a href="#files">Where the files are</a></li><li><a href="#code">Academy code and cabins</a></li>
+<li><a href="#rec">Recording quality</a></li><li><a href="#storage">Storage and backup</a></li><li><a href="#admins">Administrators</a></li>
+<li><a href="#system">System page</a></li><li><a href="#daily">Good habits</a></li>
+</ol></div>
 
-<h2 id="dash">1. Dashboard: watch lessons</h2>
+<h2 id="dash">1. Dashboard: watch recordings by cabin and date</h2>
 <ul>
-<li><b>Live now</b>: teachers recording at this moment.</li>
-<li><b>Storage</b>: space used and how many school days remain before the drive is full (type your number of teachers and hours per day).</li>
-<li><b>Recordings</b>: search by teacher, filter by subject, class or date. Click a line to watch the lesson. <b>Folders</b> shows the same files as on the drive.</li>
-<li><b>Hide</b> (eye icon): removes a lesson from the list without touching the file. "Show them" brings hidden lessons back.</li>
-<li><b>Delete</b> (bin icon): moves the lesson to <code>EDUCATION_SERVER\trash</code>. It can be put back from there until the trash is emptied (30 days by default).</li>
+<li><b>Today by cabin</b>: each cabin with the time recorded today and the number of files; <b>recording now</b> in red. Click a cabin to see its recordings of today.</li>
+<li><b>Recordings</b>: choose a <b>cabin</b> and a <b>date</b>. Click a line to watch it (picture and sound). <b>Folders</b> shows the same files as on the drive.</li>
+<li><b>Hide</b> (eye icon): removes a recording from the list without touching the file. "Show them" brings hidden ones back.</li>
+<li><b>Delete</b> (bin icon): moves the file to <code>EDUCATION_SERVER\trash</code>. It can be put back from there for 30 days, then it is removed for good.</li>
+<li><b>Refresh</b>: if you moved or deleted videos yourself in File Explorer, this updates the list (it is also done every night).</li>
+<li><b>Storage</b>: space used, and how many days remain before the drive is full (type your number of cabins and hours per day).</li>
 </ul>
-<p>Lesson status: <b>Saved</b> (complete) · <b>Recording</b> (in progress) · <b>Incomplete</b> (interrupted; closed automatically after 2 hours, the recorded part is kept).</p>
+<p class="note">Status: <b>Saved</b> (complete) · <b>Recording</b> (in progress) · <b>Incomplete</b> (interrupted; closed automatically after 2 hours, the recorded part is kept, and pieces arriving later are still added).</p>
 
-<h2 id="teachers">2. Teachers and codes</h2>
-<p><b>Settings → Teachers</b></p>
-<table>
-<tr><th>To…</th><th>Do this</th></tr>
-<tr><td>Add teachers</td><td><b>Add teachers</b> → type names (or paste a list) → each one gets a code → <b>Print code cards</b>.</td></tr>
-<tr><td>Replace a forgotten code</td><td><b>New code</b> next to the name. The old code stops working at once.</td></tr>
-<tr><td>Fix a name</td><td><b>Rename</b>. The folder (Teacher_001…) does not change, so their lessons stay together.</td></tr>
-<tr><td>Pause a teacher</td><td><b>Disable</b>: they disappear from the sign-in list. <b>Enable</b> to bring them back.</td></tr>
-<tr><td>Remove a teacher</td><td>Bin icon. Their recordings are kept.</td></tr>
-</table>
-<div class="note"><p>Codes are shown only once and are stored encrypted: nobody can read them later, not even an administrator. Print the cards when they are shown.</p></div>
+<h2 id="files">2. Where the files are</h2>
+<p>On the recordings drive, one folder per cabin, one per day, one file per 30 minutes named by its start time:</p>
+<pre>EDUCATION_SERVER\recordings\Cabin_03\11-12-2026\09-00-04.webm
+                                              \09-30-04.webm
+                            Cabin_07\11-12-2026\08-29-11.webm</pre>
+<p>A teacher who teaches 3 hours without stopping gives 6 files. The files open in Chrome or VLC. Each <code>.webm</code> has a small <code>.json</code> file next to it (details, needed by Taleem Lens: keep them together).</p>
 
-<h2 id="school">3. Subjects and classes</h2>
-<p><b>Settings → School, subjects &amp; classes</b>. Type a name and press <kbd>Enter</kbd>; click × to remove. Removing only hides it from the teachers' choices: existing recordings stay.</p>
-
-<h2 id="rec">4. Recording settings and clean-up</h2>
-<p><b>Settings → Recording</b></p>
+<h2 id="code">3. Academy code and cabins</h2>
 <ul>
-<li><b>New file every</b>: 30 minutes recommended. Shorter files are easier to watch; longer ones mean fewer files.</li>
-<li><b>Quality</b>: Standard (clear text on screen, about 480 MB per hour) or Economy (half the space).</li>
-<li><b>Keep lessons for</b>: "Forever", or an automatic delay (e.g. 1 year). Older lessons go to the trash, then the trash is emptied after the chosen delay.</li>
+<li>There is nothing to create for the cabins: each cabin&apos;s Chromebook asks <b>once</b> for its <b>cabin number</b> and the <b>academy code</b>. A cabin appears in the dashboard with its first recording.</li>
+<li><b>Settings → Academy code</b>: set a new code (if you forgot it, or to give it to a new teacher). Chromebooks already set up keep working.</li>
+<li>Tick <b>Every Chromebook must enter the new code</b> only if the old code was given to someone who should not have it: every Chromebook then asks for the new code once. Recordings waiting on them are sent afterwards.</li>
 </ul>
+
+<h2 id="rec">4. Recording quality</h2>
+<p><b>Settings → Academy &amp; recording</b>. <b>Class mode</b> (recommended): 5 images per second, about 135 MB per hour — enough to see the screen and hear the class. <b>Smooth</b>: 15 images per second, about 4 times the space. Recordings are kept until you delete them.</p>
 
 <h2 id="storage">5. Storage and backup</h2>
-<p><b>Settings → Storage &amp; backup</b></p>
 <ul>
-<li><b>Recordings folder</b>: to use another drive (e.g. a bigger one). New lessons go to the new folder; move older ones with Windows Explorer if needed.</li>
-<li><b>Backup</b>: plug in a second drive, tick the box, choose the drive, <b>Save</b>. Every 15 minutes, new lessons are copied. <b>Back up now</b> runs it at once.</li>
+<li><b>Recordings folder</b>: to use another drive (e.g. a bigger one). New recordings go to the new folder; move older ones with File Explorer if needed.</li>
+<li><b>Backup</b>: plug in a second drive, tick the box, choose the drive, Save. Every 15 minutes, new recordings are copied. <b>Back up now</b> runs it at once.</li>
+<li>Keep the drives plugged in. If the recordings drive is unplugged, the Chromebooks keep the recordings until it is back, and the dashboard shows a red message.</li>
+<li>A 1 TB drive holds about 7,000 hours in Class mode (10 cabins × 6 hours a day ≈ 4 months). The dashboard warns when it is 90% full.</li>
 </ul>
-<div class="warn"><p>Keep the drives plugged in. If the recordings drive is unplugged, recordings cannot be saved and the System page shows an error.</p></div>
 
 <h2 id="admins">6. Administrators</h2>
 <p><b>Settings → Administrators</b>: add an administrator (name, username, password), change a password, remove an administrator. There is always at least one. <b>Forgotten password?</b> Another administrator changes it here. If no administrator can sign in, double-click <code>C:\TaleemLens\RESET-ADMIN.bat</code> on the admin laptop.</p>
 
 <h2 id="system">7. System page</h2>
 <ul>
-<li><b>Connect a Chromebook</b>: the addresses and the 3 steps (see the Chromebook setup guide).</li>
-<li><b>Health check</b>: server, free space, backup, network, last lesson. Everything should be green.</li>
+<li><b>Connect a Chromebook</b>: the addresses and the 4 steps (see the Chromebook setup guide).</li>
+<li><b>Health check</b>: server, free space, backup, network, last recording. Everything should be green.</li>
 </ul>
 
 <h2 id="daily">8. Good habits</h2>
 <ul class="check">
-<li>Admin laptop on, plugged in (UPS), drives connected, during school hours.</li>
+<li>Admin laptop on, plugged in (UPS), drives connected, during class hours.</li>
+<li>Every day: look at <b>Today by cabin</b> — a cabin with little or no time recorded needs a word with its teacher.</li>
 <li>Once a week: look at the System page (all green, enough free space).</li>
-<li>Once a month: watch one random lesson to check sound and picture.</li>
 <li>Keep the administrator password somewhere safe, and have at least two administrators.</li>
-<li>Inform teachers and parents that lessons are recorded, and keep their written consent.</li>
+<li>Inform teachers and parents that classes are recorded, and keep their written consent.</li>
 </ul>
-<footer>Taleem Lens 1.0 · Administrator guide</footer>
+<footer>Taleem Lens · Administrator guide</footer>
 </div></body></html>

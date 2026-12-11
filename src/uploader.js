@@ -48,14 +48,14 @@ export class Uploader {
     const rows = (await tx(db, 'readonly', (s) => s.getAll())) || [];
     if (!rows.length) return 0;
     rows.sort((a, b) => a.key - b.key);
-    // files that were never closed: close them after their last piece, with the same teacher's token
+    // files that were never closed: close them after their last piece, with the same cabin's token
     const open = new Map();
     for (const r of rows) {
       const id = r.segmentId || r.body?.segmentId;
-      if (r.type === 'finish') open.delete(id); else open.set(id, r.auth);
+      if (r.type === 'finish') open.delete(id); else open.set(id, r);
     }
     this.q.push(...rows);
-    for (const [segmentId, auth] of open) await this.push({ type: 'finish', segmentId, durationSec: null, auth });
+    for (const [segmentId, r] of open) await this.push({ type: 'finish', segmentId, durationSec: null, auth: r.auth, cabin: r.cabin });
     this.emit();
     this.pump();
     return rows.length;
@@ -72,7 +72,11 @@ export class Uploader {
     this.pump();
   }
 
-  // The page is closing (teacher signed out): stop sending. Waiting pieces stay on the device
+  // This Chromebook's current cabin and token: a piece refused because its token is from before
+  // an academy code change is sent again with the current token, if it is the same cabin.
+  setCurrent(device) { this.current = device || null; }
+
+  // The page is closing: stop sending. Waiting pieces stay on the device
   // and the next uploader (next sign-in) sends them, so two queues never run at once.
   stop() { this.stopped = true; }
 
@@ -106,6 +110,8 @@ export class Uploader {
         // Never drop a piece: wait and try again (2 s, then longer, up to 30 s)
         this.online = false;
         this.authLost = e.status === 401;
+        const cur = this.current;
+        if (e.status === 401 && cur && op.cabin === cur.cabin && op.auth !== cur.token) { op.auth = cur.token; this.failures = 0; continue; }
         this.lastError = e.message;
         this.failures += 1;
         this.emit();
@@ -117,7 +123,7 @@ export class Uploader {
   }
 
   async send(op) {
-    // The teacher's upload token travels with every piece: the right teacher's file, whoever is signed in now
+    // The cabin's token travels with every piece: the right cabin's file, even if this Chromebook changed cabin since
     // X-Client-Time: this device's clock, so the server can correct a wrong clock
     const headers = { 'X-Client-Time': String(Date.now()), ...(op.auth ? { 'X-Upload-Token': op.auth } : {}) };
     let url, body;
