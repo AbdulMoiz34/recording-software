@@ -1,14 +1,14 @@
-// The recordings folder (EDUCATION_SERVER) and the lesson index.
-// The videos and their lesson_NNN.json details are the truth. system_logs/index.db (SQLite)
-// indexes them, so the dashboard never walks the whole drive; lost or damaged → rebuilt from the files.
+// The recordings folder (EDUCATION_SERVER) and its index.
+//   recordings/Cabin_03/11-12-2026/09-00-04.webm   one file per 30 minutes, named by its start time
+//                                 /09-00-04.json   its details (cabin, Chromebook id, pieces, duration)
+// The videos and their .json are the truth. system_logs/index.db (SQLite) indexes them, so the
+// dashboard never walks the whole drive; lost or damaged → rebuilt from the files.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import * as S from './settings.js';
 import * as idx from './db.js';
 
-export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
-  'August', 'September', 'October', 'November', 'December'];
 export const toPosix = (p) => p.split(path.sep).join('/');
 export const safe = (v) => String(v || '').trim().replace(/[^A-Za-z0-9_\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'Unknown';
 export const pad = (n, w = 2) => String(n).padStart(w, '0');
@@ -63,12 +63,12 @@ export async function writeFileAtomic(file, data) {
   try { await fh.writeFile(data); await fh.sync(); } finally { await fh.close(); }
   await renameRetry(tmp, file);
 }
-// Append a piece and flush it to the disk before the teacher's Chromebook is told "received"
+// Append a piece and flush it to the disk before the Chromebook is told "received"
 async function appendDurable(file, buf) {
   const fh = await fsp.open(file, 'a');
   try { await fh.appendFile(buf); await fh.datasync(); } finally { await fh.close(); }
 }
-// One request at a time per lesson: two copies of the same piece can never both be written
+// One request at a time per recording: two copies of the same piece can never both be written
 const locks = new Map();
 async function withLock(id, fn) {
   const prev = locks.get(id) || Promise.resolve();
@@ -91,6 +91,10 @@ export const finalPath = (l) => absOf(l.relPath);
 const metaPath = (l) => absOf(l.relPath).replace(/\.webm$/, '.json');
 const relOf = (abs) => toPosix(path.relative(P.rec, abs)).replace(/\.part$/, '');
 export const isLive = (l) => !!l && l.status === 'open' && Date.now() - l.lastChunkAt < 60_000;
+// 2026-12-11 ↔ 11-12-2026 (the folders use the academy's day-month-year)
+export const dateDir = (key) => key.split('-').reverse().join('-');
+const dateKeyOf = (dir) => dir.split('-').reverse().join('-');
+const localKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 export function useStorage(root) {
   idx.close();
@@ -112,7 +116,6 @@ export function useStorage(root) {
     return;
   }
   available = true;
-  if (fresh) importOldState();
   reconcileOpen();
   if (fresh) buildIndex();
 }
@@ -131,38 +134,10 @@ export function checkDrive() {
   }
 }
 
-// Version 1.0/1.1 kept the lessons in progress in JSON files: import them once
-function importOldState() {
-  const read = (name) => {
-    try { return JSON.parse(fs.readFileSync(path.join(P.logs, name), 'utf8')); } catch (e) {
-      if (e.code !== 'ENOENT') log(`WARNING ${name} could not be read (${e.message})`);
-      return null;
-    }
-  };
-  const done = (name) => { try { fs.renameSync(path.join(P.logs, name), path.join(P.logs, name + '.imported')); } catch {} };
-  let n = 0;
-  for (const [name, status] of [['active_segments.json', 'open'], ['closed_segments.json', 'closed']]) {
-    const list = read(name);
-    if (!list) continue;
-    for (const s of list) {
-      const dirs = String(s.rel).split(/[\\/]/);
-      const [year, month, teacherId, , , date] = dirs;
-      n += idx.insert({
-        relPath: [...dirs, s.file].join('/'), id: s.id, sessionId: s.sessionId, year, month, date, teacherId,
-        teacherName: s.teacherName, subject: s.subject, className: s.className, startedAt: s.startedAt,
-        lastChunkAt: s.lastChunkAt, closedAt: s.closedAt, durationSec: s.durationSec, byTeacher: s.byTeacher,
-        note: s.note, bytes: s.bytes, nextSeq: s.nextSeq, status: s.closedAt ? 'closed' : status,
-      }) ? 1 : 0;
-    }
-    done(name);
-  }
-  if (n) log(`INDEX imported ${n} lesson(s) from the version 1.x state files`);
-}
-
 // After a power cut the file can hold a piece the server never confirmed (written, index not
 // updated). The Chromebook still has that piece and sends it again, so cut the file back.
 function reconcileOpen() {
-  for (const l of idx.openLessons()) {
+  for (const l of idx.openRecordings()) {
     if (!fs.existsSync(partPath(l)) && fs.existsSync(finalPath(l))) {
       idx.markClosed(l.relPath, Date.now()); // power cut between "rename" and "update the index"
       continue;
@@ -180,56 +155,45 @@ function reconcileOpen() {
 async function buildIndex() {
   indexing = true;
   try {
-    const r = await syncIndex('new index');
-    // hidden lessons of version 1.x
-    try {
-      const file = path.join(P.logs, 'hidden.json');
-      const list = JSON.parse(await fsp.readFile(file, 'utf8'));
-      for (const rel of list) idx.setHidden(rel, true);
-      await fsp.rename(file, file + '.imported');
-    } catch {}
-    if (r) idx.markBuilt();
+    if (await syncIndex('new index')) idx.markBuilt();
   } catch (e) { log(`INDEX build failed: ${e.message}`); } finally { indexing = false; }
 }
 
-// Lesson details next to the video. Written at the start and kept up to date, so a rebuilt
-// index knows each file (teacher, Chromebook id, pieces received) even without the database.
+// Details next to the video. Written at the start and kept up to date, so a rebuilt index knows
+// each file (cabin, Chromebook id, pieces received) even without the database.
 async function writeMeta(l) {
   const meta = {
-    teacherId: l.teacherId, teacherName: l.teacherName, subject: l.subject, className: l.className,
-    sessionId: l.sessionId, segmentId: l.id, startedAt: l.startedAt, endedAt: new Date(l.lastChunkAt).toISOString(),
+    cabin: l.cabin, segmentId: l.id, sessionId: l.sessionId, startedAt: l.startedAt, endedAt: new Date(l.lastChunkAt).toISOString(),
     durationSec: l.durationSec != null ? l.durationSec : Math.max(0, Math.round((l.lastChunkAt - Date.parse(l.startedAt)) / 1000)),
     bytes: l.bytes, pieces: l.nextSeq, ...(l.note ? { note: l.note } : {}), ...(l.hidden ? { hidden: true } : {}),
   };
   await writeFileAtomic(metaPath(l), JSON.stringify(meta, null, 2));
 }
 
-// ---- lessons (one 30-min file each) ----
-export const findLesson = (id) => (id == null ? null : idx.bySegment(id));
+// ---- recordings (one file per 30 minutes) ----
+export const findRecording = (id) => (id == null ? null : idx.bySegment(id));
 
-export async function createLesson({ id, sessionId, teacher, subject, className, when }) {
-  const date = `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}`;
-  const dirs = [String(when.getFullYear()), MONTHS[when.getMonth()], safe(teacher.id), safe(subject), safe(className), date];
+// recordings/Cabin_03/11-12-2026/09-00-04.webm(.part), named by its start time (this laptop's clock)
+export async function createRecording({ id, sessionId, cabin, when }) {
+  const dateKey = localKey(when);
+  const dirs = [cabin, dateDir(dateKey)];
   const dir = path.join(P.rec, ...dirs);
   await fsp.mkdir(dir, { recursive: true });
-  const nums = [...(await fsp.readdir(dir)), ...(await fsp.readdir(path.join(P.trash, ...dirs)).catch(() => []))]
-    .filter((f) => /^lesson_\d+/.test(f)).map((f) => Number(f.match(/\d+/)[0]));
-  let n = (nums.length ? Math.max(...nums) : 0) + 1;
+  const time = `${pad(when.getHours())}-${pad(when.getMinutes())}-${pad(when.getSeconds())}`;
   let file;
-  // 'wx' = create only if new: two lessons started at the same moment never share a file
-  for (;; n++) {
-    file = `lesson_${pad(n, 3)}.webm`;
-    if (fs.existsSync(path.join(dir, file))) continue;
+  // 'wx' = create only if new: two files started in the same second get _2, _3…
+  for (let n = 1; ; n++) {
+    file = `${time}${n > 1 ? '_' + n : ''}.webm`;
+    if (fs.existsSync(path.join(dir, file)) || fs.existsSync(path.join(P.trash, ...dirs, file))) continue;
     try { await fsp.writeFile(path.join(dir, file + '.part'), '', { flag: 'wx' }); break; } catch (e) { if (e.code !== 'EEXIST') throw e; }
   }
   const l = {
-    relPath: [...dirs, file].join('/'), id, sessionId, year: dirs[0], month: dirs[1], date, teacherId: teacher.id,
-    teacherName: teacher.name, subject, className, startedAt: when.toISOString(), lastChunkAt: Date.now(),
-    bytes: 0, nextSeq: 0, status: 'open',
+    relPath: [...dirs, file].join('/'), id, sessionId, cabin, dateKey, startedAt: when.toISOString(),
+    lastChunkAt: Date.now(), bytes: 0, nextSeq: 0, status: 'open',
   };
   idx.insert(l);
   await writeMeta(l);
-  log(`START ${teacher.name} · ${subject} · ${className} → ${l.relPath}`);
+  log(`START ${l.relPath}`);
   return l;
 }
 
@@ -243,24 +207,24 @@ export function addChunk(id, seq, buf) {
     await appendDurable(l.status === 'closed' ? finalPath(l) : partPath(l), buf);
     // on the disk first, then in the index, then "received" to the Chromebook
     idx.addPiece(id, buf.length, Date.now());
-    // a late piece of a lesson closed automatically (Chromebook offline a long time)
+    // a late piece of a recording closed automatically (Chromebook offline a long time)
     if (l.status === 'closed') await writeMeta(idx.bySegment(id));
     return { bytes: l.bytes + buf.length };
   });
 }
 
-// Close a lesson file: lesson_NNN.webm.part → lesson_NNN.webm (+ lesson_NNN.json).
-// durationSec comes from the teacher's page; null = closed after an interruption.
-// The lesson stays known: pieces arriving later are still added to it.
-export function finishLesson(id, durationSec, reason = '') {
+// Close a file: 09-00-04.webm.part → 09-00-04.webm (+ .json).
+// durationSec comes from the Chromebook; null = closed after an interruption.
+// The recording stays known: pieces arriving later are still added to it.
+export function finishRecording(id, durationSec, reason = '') {
   return withLock(id, async () => {
     const l = idx.bySegment(id);
     if (!l) return null;
     const first = l.status === 'open';
     if (first && fs.existsSync(partPath(l))) await renameRetry(partPath(l), finalPath(l));
     const next = { ...l, status: first ? 'closed' : l.status, closedAt: l.closedAt ?? Date.now() };
-    if (durationSec != null) Object.assign(next, { durationSec: Math.round(durationSec), note: '', byTeacher: true });
-    else if (!l.byTeacher) next.note = reason;
+    if (durationSec != null) Object.assign(next, { durationSec: Math.round(durationSec), note: '', byClient: true });
+    else if (!l.byClient) next.note = reason;
     await writeMeta(next);
     idx.finish(next);
     if (first) log(`SAVED ${l.relPath} (${(l.bytes / 1e6).toFixed(1)} MB)${next.note ? ' — ' + next.note : ''}`);
@@ -276,23 +240,31 @@ export async function setHidden(abs, hidden) {
   return true;
 }
 
-export const liveLessons = () => (available ? idx.openLessons().filter(isLive) : []);
-export const lessonsStale = (before) => (available ? idx.staleOpen(before) : []);
+export const liveRecordings = () => (available ? idx.openRecordings().filter(isLive) : []);
+export const staleRecordings = (before) => (available ? idx.staleOpen(before) : []);
 
 // ---- the dashboard ----
-// One page of lessons, filtered by the server (never the whole list)
-export function listLessons(filter = {}, limit = 50, offset = 0) {
-  if (!available) return { items: [], total: 0, hiddenCount: 0, facets: { subjects: [], classes: [], dates: [] }, driveMissing: true };
+// One page of recordings, filtered by the server (never the whole list)
+export function listRecordings(filter = {}, limit = 50, offset = 0) {
+  if (!available) return { items: [], total: 0, hiddenCount: 0, facets: { cabins: [], dates: [] }, driveMissing: true };
   const { items, total, hiddenCount } = idx.list(filter, limit, offset);
-  return { items: items.map(toApi), total, hiddenCount, facets: idx.facets(), indexing };
+  return { items: items.map(toApi), total, hiddenCount, facets: idx.facets(filter.cabin), indexing };
 }
+// One day, per cabin (the dashboard's "Cabins" summary)
+export function daySummary(dateKey) {
+  if (!available) return [];
+  const live = new Set(liveRecordings().map((l) => l.cabin));
+  return idx.day(dateKey).map((r) => ({ ...r, live: live.has(r.cabin) }));
+}
+export const todayKey = () => localKey(new Date());
 function toApi(l) {
   const onDisk = l.status === 'closed' ? l.relPath : l.relPath + '.part';
-  const [year, month, teacherId, , , date, file] = l.relPath.split('/');
+  const file = l.relPath.split('/').pop();
   return {
     path: 'recordings/' + onDisk,
     url: '/media/' + onDisk.split('/').map(encodeURIComponent).join('/'),
-    year, month, teacherId, teacherName: l.teacherName || teacherId, subject: l.subject, className: l.className, date, file,
+    cabin: l.cabin, date: dateDir(l.dateKey), dateKey: l.dateKey,
+    time: file.slice(0, 8).replace(/-/g, ':'), file,
     bytes: l.bytes,
     durationSec: l.durationSec ?? (l.status === 'closed' ? Math.max(0, Math.round((l.lastChunkAt - Date.parse(l.startedAt)) / 1000)) : null),
     startedAt: l.startedAt,
@@ -315,12 +287,14 @@ async function doSync(why) {
   if (!available) return null;
   const started = Date.now();
   const disk = new Map(); // rel (without .part) → { part, size, mtimeMs, birthtimeMs }
-  // strict walk: a folder that cannot be read stops the sync (never "everything vanished")
+  // strict walk of recordings/Cabin_NN/DD-MM-YYYY/HH-MM-SS.webm: a folder that cannot be read
+  // stops the sync (never "everything vanished"); other files and folders are left alone
+  const DIRS = [/^Cabin_\d{2,3}$/, /^\d{2}-\d{2}-\d{4}$/];
   async function scan(dir, depth) {
     for (const e of await fsp.readdir(dir, { withFileTypes: true })) {
       const p = path.join(dir, e.name);
-      if (e.isDirectory()) { if (depth < 6) await scan(p, depth + 1); continue; }
-      if (depth !== 6 || !/^lesson_\d+\.webm(\.part)?$/.test(e.name)) continue;
+      if (e.isDirectory()) { if (depth < 2 && DIRS[depth].test(e.name)) await scan(p, depth + 1); continue; }
+      if (depth !== 2 || !/^\d{2}-\d{2}-\d{2}(_\d+)?\.webm(\.part)?$/.test(e.name)) continue;
       const st = await fsp.stat(p).catch(() => null);
       if (st) disk.set(relOf(p), { part: e.name.endsWith('.part'), size: st.size, mtimeMs: st.mtimeMs, birthtimeMs: st.birthtimeMs });
     }
@@ -335,13 +309,14 @@ async function doSync(why) {
     if (known.has(rel)) continue;
     let meta = {};
     try { meta = JSON.parse(await fsp.readFile(absOf(rel).replace(/\.webm$/, '.json'), 'utf8')); } catch {}
-    const [year, month, teacherId, subject, className, date] = rel.split('/');
+    const [cabin, day, file] = rel.split('/');
+    const dateKey = dateKeyOf(day);
+    const [hh, mm, ss] = file.slice(0, 8).split('-').map(Number);
+    const [y, mo, d] = dateKey.split('-').map(Number);
     toAdd.push({
-      relPath: rel, id: f.part ? null : meta.segmentId ?? null, sessionId: meta.sessionId, year, month, date, teacherId,
-      teacherName: meta.teacherName || S.get().teachers.find((t) => t.id === teacherId)?.name || teacherId,
-      subject: meta.subject || subject.replace(/_/g, ' '), className: meta.className || className.replace(/_/g, ' '),
-      startedAt: meta.startedAt || new Date(f.birthtimeMs || f.mtimeMs).toISOString(), lastChunkAt: Math.round(f.mtimeMs),
-      closedAt: f.part ? null : Math.round(f.mtimeMs), durationSec: meta.durationSec ?? null, byTeacher: !meta.note,
+      relPath: rel, id: f.part ? null : meta.segmentId ?? null, sessionId: meta.sessionId, cabin, dateKey,
+      startedAt: meta.startedAt || new Date(y, mo - 1, d, hh, mm, ss).toISOString(), lastChunkAt: Math.round(f.mtimeMs),
+      closedAt: f.part ? null : Math.round(f.mtimeMs), durationSec: meta.durationSec ?? null, byClient: !meta.note,
       note: meta.note || '', bytes: f.size,
       // the piece count is only trusted when the file still has the size it had when it was written down
       nextSeq: !f.part && meta.pieces != null && meta.bytes === f.size ? meta.pieces : null,
@@ -368,8 +343,7 @@ async function doSync(why) {
 export const lastSync = () => (available ? Number(idx.getMeta('lastSync') || 0) : 0);
 
 // ---- jobs helpers ----
-export const lessonsClosedBefore = (t) => (available ? idx.closedBefore(t) : []);
-export const lessonsToBackUp = () => (available ? idx.needBackup() : []);
+export const recordingsToBackUp = () => (available ? idx.needBackup() : []);
 export const backedUp = (l) => idx.backedUp(l.relPath, l.bytes);
 export const resetBackups = () => available && idx.resetBackup();
 export const backupTarget = () => (available ? idx.getMeta('backupPath') : null);
@@ -424,7 +398,7 @@ export async function walk(dir, test = (n) => /\.webm(\.part)?$/.test(n)) {
   return out;
 }
 
-// "recordings/…/lesson_001.webm(.part)" → absolute path, only inside the recordings folder
+// "recordings/Cabin_03/…/09-00-04.webm(.part)" → absolute path, only inside the recordings folder
 export function resolveRecording(p) {
   const abs = path.resolve(P.root, String(p || ''));
   if (!abs.startsWith(P.rec + path.sep) || !/\.webm(\.part)?$/.test(abs) || !fs.existsSync(abs)) return null;
@@ -444,15 +418,15 @@ export async function moveToTrash(abs, why = 'DELETE') {
   log(`${why} ${toPosix(rel)} → trash`);
 }
 
-// A piece the server cannot place (unknown lesson, other teacher): never thrown away,
-// kept in system_logs/orphan_pieces/<lesson id>/ so it can be recovered by hand.
-export async function saveOrphan(segmentId, seq, buf, teacherId, why) {
+// A piece the server cannot place (unknown recording, other cabin): never thrown away,
+// kept in system_logs/orphan_pieces/<recording id>/ so it can be recovered by hand.
+export async function saveOrphan(segmentId, seq, buf, cabin, why) {
   const dir = path.join(P.logs, 'orphan_pieces', safe(segmentId));
   await fsp.mkdir(dir, { recursive: true });
   const info = path.join(dir, 'info.json');
   if (!fs.existsSync(info)) {
-    await writeFileAtomic(info, JSON.stringify({ segmentId, teacherId, why, firstPieceAt: new Date().toISOString() }, null, 2));
-    log(`ORPHAN pieces of lesson ${segmentId} from ${teacherId} (${why}): kept in system_logs/orphan_pieces`);
+    await writeFileAtomic(info, JSON.stringify({ segmentId, cabin, why, firstPieceAt: new Date().toISOString() }, null, 2));
+    log(`ORPHAN pieces of recording ${segmentId} from ${cabin} (${why}): kept in system_logs/orphan_pieces`);
   }
   await writeFileAtomic(path.join(dir, `${String(seq).padStart(6, '0')}.piece`), buf);
 }

@@ -15,16 +15,14 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 export const DEFAULT_STORAGE = path.join(DATA_DIR, '..', 'EDUCATION_SERVER');
 
 const DEFAULTS = () => ({
-  version: 1,
+  version: 2,
   configured: false,
   school: { name: '' },
   storagePath: DEFAULT_STORAGE,
   admins: [],
-  teachers: [],
-  subjects: [],
-  classes: [],
-  recording: { segmentMinutes: 30, quality: 'standard' },
-  retention: { days: 0, trashDays: 30 },
+  academyCode: '',      // hashed; typed once on each Chromebook with its cabin number
+  codeVersion: 0,       // raised to make every Chromebook enter the code again
+  recording: { quality: 'class' },
   backup: { enabled: false, path: '' },
   secret: crypto.randomBytes(32).toString('hex'),
 });
@@ -69,12 +67,8 @@ export function publicSettings() {
     configured: s.configured,
     school: s.school,
     storagePath: s.storagePath,
-    subjects: s.subjects,
-    classes: s.classes,
     recording: s.recording,
-    retention: s.retention,
     backup: s.backup,
-    teachers: s.teachers.map(({ id, name, active, createdAt }) => ({ id, name, active, createdAt })),
     admins: s.admins.map(({ id, username, name, createdAt }) => ({ id, username, name, createdAt })),
   };
 }
@@ -93,13 +87,7 @@ export function verify(secret, stored) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export const newPin = () => String(crypto.randomInt(0, 10000)).padStart(4, '0');
 export const newId = () => crypto.randomBytes(6).toString('hex');
-
-export function nextTeacherId() {
-  const nums = settings.teachers.map((t) => Number(String(t.id).replace(/\D/g, '')) || 0);
-  return 'Teacher_' + String((nums.length ? Math.max(...nums) : 0) + 1).padStart(3, '0');
-}
 
 // ---- signed sessions (stored in cookies) ----
 function sign(payload) {
@@ -128,16 +116,16 @@ function cookies(req) {
   return out;
 }
 
-const COOKIE = { admin: 'tl_admin', teacher: 'tl_teacher' };
+const COOKIE = { admin: 'tl_admin' };
 const DAYS = 86400e3;
 
 // sv = the account's session version: changing a password or code, or disabling the account,
 // raises it, which ends every session (and upload token) made before.
-const account = (kind, id) => (kind === 'admin' ? settings.admins : settings.teachers).find((x) => x.id === id);
+const account = (_kind, id) => settings.admins.find((x) => x.id === id);
 export function endSessions(acc) { acc.sv = (acc.sv || 0) + 1; }
 
 export function setSession(req, res, kind, id) {
-  const ttl = kind === 'admin' ? 1 * DAYS : 30 * DAYS;
+  const ttl = 1 * DAYS;
   const token = sign({ k: kind, id, sv: account(kind, id)?.sv || 0, exp: Date.now() + ttl });
   const secure = req.secure ? '; Secure' : '';
   res.append('Set-Cookie', `${COOKIE[kind]}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${ttl / 1000}${secure}`);
@@ -150,11 +138,6 @@ export function currentAdmin(req) {
   const p = unsign(cookies(req)[COOKIE.admin]);
   const a = p?.k === 'admin' ? settings.admins.find((x) => x.id === p.id) : null;
   return a && (a.sv || 0) === (p.sv || 0) ? a : null;
-}
-export function currentTeacher(req) {
-  const p = unsign(cookies(req)[COOKIE.teacher]);
-  const t = p?.k === 'teacher' ? settings.teachers.find((x) => x.id === p.id && x.active) : null;
-  return t && (t.sv || 0) === (p.sv || 0) ? t : null;
 }
 
 // ---- brute-force protection for passwords and PIN codes ----
@@ -173,21 +156,22 @@ export function failed(key, after = 5) {
 }
 export const succeeded = (key) => attempts.delete(key);
 
-// ---- upload token: lets a Chromebook send a lesson's pieces later, whoever is signed in then ----
-// Given at sign-in and kept with every queued piece. Pieces of Teacher A's interrupted lesson
-// still go into Teacher A's file when Teacher B signs in on the same Chromebook.
-export const uploadToken = (teacherId) => sign({ k: 'up', id: teacherId, sv: account('teacher', teacherId)?.sv || 0, exp: Date.now() + 30 * DAYS });
+// ---- cabins ----
+// "3", "03", "cabin 3" → "Cabin_03" (folder name). 1 to 999. null if no number.
+export function cabinName(input) {
+  const n = Number(String(input ?? '').match(/\d+/)?.[0]);
+  return Number.isInteger(n) && n >= 1 && n <= 999 ? 'Cabin_' + String(n).padStart(2, '0') : null;
+}
+export const cabinLabel = (cabin) => String(cabin).replace('_', ' ');
 
-// Who is sending this recording request? The upload token wins over the session cookie.
-export function uploader(req) {
-  const token = req.headers['x-upload-token'];
-  if (!token) return currentTeacher(req);
-  const p = unsign(token, true);
-  if (p?.k !== 'up') return null;
-  // a teacher disabled after recording: their last pieces still arrive
-  const t = settings.teachers.find((x) => x.id === p.id);
-  if (!t) return null;
-  // an expired token, or one from before a code change, only counts once that teacher signs in again
-  if ((p.expired || (p.sv || 0) !== (t.sv || 0)) && currentTeacher(req)?.id !== t.id) return null;
-  return t;
+// A Chromebook enters its cabin number and the academy code once: it gets this token, kept in
+// the browser and sent with every recording request. It does not expire; changing the academy
+// code with "every Chromebook enters the new code" (codeVersion) ends all of them.
+export const cabinToken = (cabin) => sign({ k: 'cab', c: cabin, v: settings.codeVersion || 0 });
+
+// The cabin of a recording request (X-Upload-Token), or null
+export function cabinFrom(req) {
+  const p = unsign(req.headers['x-upload-token'], true);
+  if (p?.k !== 'cab' || (p.v || 0) !== (settings.codeVersion || 0)) return null;
+  return cabinName(p.c) === p.c ? p.c : null;
 }

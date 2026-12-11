@@ -7,11 +7,11 @@ import * as st from './store.js';
 
 export const status = {
   backup: { lastRun: null, lastOk: null, copied: 0, error: '' },
-  retention: { lastRun: null, moved: 0, purged: 0 },
+  trash: { lastRun: null, purged: 0 },
 };
 let backupRun = null;
 
-// Copy saved lessons to the backup folder. Every 15 minutes: only what changed, from the index.
+// Copy saved recordings to the backup folder. Every 15 minutes: only what changed, from the index.
 // Once a day (and when the backup folder changes): a full check of every file, by size.
 let lastFull = 0;
 export function runBackup({ full = false } = {}) {
@@ -47,7 +47,7 @@ async function doBackup(full) {
       }
       lastFull = Date.now();
     }
-    for (const l of st.lessonsToBackUp()) {
+    for (const l of st.recordingsToBackUp()) {
       const src = st.finalPath(l);
       if (!fs.existsSync(src)) continue; // removed by hand: the daily index sync forgets it
       const dest = path.join(target, 'recordings', ...l.relPath.split('/'));
@@ -65,36 +65,28 @@ async function doBackup(full) {
   return status.backup;
 }
 
-// Lessons older than N days go to the trash; the trash is emptied after M days
-export async function runRetention() {
-  const { days, trashDays } = S.get().retention;
-  if (!st.P || !st.available) return;
-  status.retention.lastRun = new Date().toISOString();
-  let moved = 0, purged = 0;
-  if (days > 0) {
-    for (const l of st.lessonsClosedBefore(Date.now() - days * 86400e3)) {
-      if (!fs.existsSync(st.finalPath(l))) continue;
-      await st.moveToTrash(st.finalPath(l), `AUTO-CLEAN (older than ${days} days)`);
-      moved++;
-    }
+// Recordings are kept until an admin deletes them. Deleted ones wait 30 days in the trash
+// folder (to undo a mistake), then are removed for good.
+export const TRASH_DAYS = 30;
+export async function emptyTrash() {
+  if (!st.P || !st.available || !fs.existsSync(st.P.trash)) return;
+  status.trash.lastRun = new Date().toISOString();
+  const limit = Date.now() - TRASH_DAYS * 86400e3;
+  let purged = 0;
+  for (const f of await st.walk(st.P.trash, () => true)) {
+    const s = await fsp.stat(f);
+    // ctime = when the file was moved into the trash
+    if (Math.max(s.ctimeMs, s.mtimeMs) < limit) { await fsp.unlink(f); purged++; }
   }
-  if (trashDays > 0 && fs.existsSync(st.P.trash)) {
-    const limit = Date.now() - trashDays * 86400e3;
-    for (const f of await st.walk(st.P.trash, () => true)) {
-      const s = await fsp.stat(f);
-      // ctime = when the file was moved into the trash
-      if (Math.max(s.ctimeMs, s.mtimeMs) < limit) { await fsp.unlink(f); purged++; }
-    }
-    if (purged) st.log(`TRASH emptied: ${purged} file(s) older than ${trashDays} days removed`);
-  }
-  status.retention = { ...status.retention, moved, purged };
+  if (purged) st.log(`TRASH emptied: ${purged} file(s) deleted more than ${TRASH_DAYS} days ago removed`);
+  status.trash = { ...status.trash, purged };
 }
 
-// A teacher closed the tab or the laptop died: close files that got nothing for 2 hours.
+// The teacher closed the tab or the laptop died: close files that got nothing for 2 hours.
 // Closing is not the end: if the Chromebook comes back later, its pieces are still added.
 export async function closeStaleSegments() {
-  for (const l of st.lessonsStale(Date.now() - 2 * 3600e3)) {
-    await st.finishLesson(l.id, null, 'interrupted (closed automatically)');
+  for (const l of st.staleRecordings(Date.now() - 2 * 3600e3)) {
+    await st.finishRecording(l.id, null, 'interrupted (closed automatically)');
   }
 }
 
@@ -125,8 +117,8 @@ export function startJobs() {
   setInterval(safeRun(saveConfigCopy), 60 * 60_000);
   setTimeout(safeRun(runBackup), 60_000);
   setInterval(safeRun(runBackup), 15 * 60_000);
-  setInterval(safeRun(runRetention), 60 * 60_000);
-  setTimeout(safeRun(runRetention), 5 * 60_000);
+  setInterval(safeRun(emptyTrash), 6 * 60 * 60_000);
+  setTimeout(safeRun(emptyTrash), 5 * 60_000);
   setInterval(safeRun(closeStaleSegments), 10 * 60_000);
   setTimeout(safeRun(dailySync), 2 * 60_000);
   setInterval(safeRun(dailySync), 60 * 60_000);
