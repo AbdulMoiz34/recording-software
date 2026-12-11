@@ -117,15 +117,34 @@ try {
   }
   Ok 'Desktop and Start menu shortcut: "Taleem Lens"'
 
-  # 7. Start now and check
+  # 7. Check, start, and show the reason if it does not start
+  Step 'Checking Taleem Lens (Node.js, libraries, settings, certificates)'
+  $env:TALEEM_DATA = "$Dest\data"
+  # Node prints a harmless SQLite note on stderr: with 'Stop', PowerShell 5 would treat it as a failure
+  $ErrorActionPreference = 'Continue'
+  $check = & "$Dest\node\node.exe" "$Dest\app\server\index.js" --check 2>&1 | Out-String
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = 'Stop'
+  if ($code -ne 0) {
+    Write-Host $check -ForegroundColor Red
+    throw 'The check failed: the reason is printed just above.'
+  }
+  Ok ($check.Trim() -split "`n" | Select-String 'CHECK OK' | Select-Object -First 1)
+
   Step 'Starting Taleem Lens'
   Start-ScheduledTask -TaskName $TaskName
   $up = $false
-  for ($i = 0; $i -lt 180 -and -not $up; $i++) {
-    Start-Sleep -Milliseconds 500
-    try { $up = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 'http://localhost:4000/api/status').StatusCode -eq 200 } catch {}
+  for ($i = 0; $i -lt 60 -and -not $up; $i++) {
+    Write-Host -NoNewline '.'
+    try { $up = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 1 'http://localhost:4000/api/status').StatusCode -eq 200 } catch { Start-Sleep -Seconds 1 }
   }
-  if (-not $up) { throw "The server did not start. Look at $Dest\data\server-console.log" }
+  Write-Host ''
+  if (-not $up) {
+    Write-Host '    The server did not answer within 60 seconds. Its last messages:' -ForegroundColor Yellow
+    if (Test-Path "$Dest\data\server-console.log") { Get-Content "$Dest\data\server-console.log" -Tail 25 | ForEach-Object { Write-Host "      $_" } }
+    else { Write-Host '      (no log: the scheduled task did not start; see Task Scheduler -> Taleem Lens Server)' }
+    throw 'The server did not start: the reason is printed just above.'
+  }
   Ok 'The server is running.'
 
   "$(Get-Date -Format s) installed $version from $Source" | Add-Content "$Dest\data\install.log"

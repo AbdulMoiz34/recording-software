@@ -425,6 +425,13 @@ app.use((e, req, res, _next) => {
 process.on('uncaughtException', (e) => { st.log(`UNCAUGHT ${e.stack || e}`); process.exit(1); });
 process.on('unhandledRejection', (e) => st.log(`UNHANDLED ${e?.stack || e}`));
 
+// `node index.js --check` (run by the installer before starting the service): everything above
+// loaded (Node version, libraries, SQLite, settings, certificates) → print OK and stop, no server.
+if (process.argv.includes('--check')) {
+  console.log(`CHECK OK: Taleem Lens ${VERSION} on Node ${process.version}`);
+  process.exit(0);
+}
+
 const httpServer = app.listen(PORT, '0.0.0.0', (e) => {
   if (e) return; // reported by the 'error' handler below
   st.log(`Taleem Lens ${VERSION} ready${cfg().configured ? ` for "${cfg().school.name}"` : ' — open http://localhost:' + PORT + ' to set it up'}`);
