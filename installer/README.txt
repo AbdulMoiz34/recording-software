@@ -6,8 +6,8 @@ INSTALL (on the admin laptop, Windows 10 or 11)
   2. Connect the laptop to the school Wi-Fi.
   3. Double-click INSTALL.bat and click "Yes" when Windows asks for permission.
   4. Taleem Lens opens by itself: follow the setup (about 5 minutes).
-     You create the administrator account, choose the drive, and add subjects,
-     classes and teachers. Each teacher gets a 4-digit code.
+     You create the administrator account, choose the drive, and choose the
+     academy code. Each cabin's Chromebook asks for it once, with its cabin number.
 
 UPDATE
   Double-click INSTALL.bat of the new version. Settings and recordings are kept.

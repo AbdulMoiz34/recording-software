@@ -22,12 +22,12 @@ export default function System() {
     { ok: freePct > 10, warn: freePct <= 20, title: 'Recordings drive', text: `${mb(sys.storage.free)} free of ${mb(sys.storage.total)} · ${sys.storage.path}` },
     { ok: !sys.backup.enabled || (!sys.backup.error && sys.backup.lastOk), warn: !sys.backup.enabled, title: 'Backup', text: !sys.backup.enabled ? 'Not enabled. Recommended: Settings → Storage & backup.' : sys.backup.error || (sys.backup.lastOk ? `Last copy ${ago(sys.backup.lastOk)} → ${sys.backup.path}` : 'Waiting for the first copy…') },
     { ok: sys.network.urls.length > 0, title: 'Network', text: sys.network.urls.length ? sys.network.urls.join(' · ') : 'This laptop is not connected to a network.' },
-    { ok: true, title: 'Last saved lesson', text: ago(sys.lastRecording) + (sys.live ? ` · ${sys.live} recording now` : '') },
-    { ok: true, title: 'Automatic clean-up', text: sys.retention.days ? `Lessons older than ${sys.retention.days} days go to the trash; trash emptied after ${sys.retention.trashDays} days.` : `Lessons are kept forever. Trash emptied after ${sys.retention.trashDays} days.` },
+    { ok: true, title: 'Last saved recording', text: ago(sys.lastRecording) + (sys.live ? ` · ${sys.live} cabin(s) recording now` : '') },
+    { ok: true, title: 'Keeping recordings', text: `Recordings are kept until you delete them. Deleted ones stay ${sys.trash.days} days in the trash folder.` },
   ];
   return (
     <div className="page">
-      <header className="page-head"><div><span className="crumb">Admin</span><h1>System</h1><p>Health of the server, and how to connect the teachers&apos; Chromebooks.</p></div></header>
+      <header className="page-head"><div><span className="crumb">Admin</span><h1>System</h1><p>Health of the server, and how to connect the cabins&apos; Chromebooks.</p></div></header>
       <ConnectDevice net={sys.network} />
       <section className="card">
         <h3 className="card-title">Health check</h3>
@@ -62,6 +62,7 @@ export function ConnectDevice({ net }) {
           <li><span className="n">2</span><div><b>Install it</b><p>Chrome Settings → Privacy and security → Security → Manage certificates → <b>Authorities</b> → Import. Choose <b>taleem-lens-ca.crt</b> and tick <b>Trust this certificate for identifying websites</b>.</p>
             {net.caFingerprint && <p className="small">Before trusting it, open its details: the <b>SHA-256 fingerprint</b> must be exactly <code className="fp">{net.caFingerprint}</code>. If it is different, do not install it and tell the administrator.</p>}</div></li>
           <li><span className="n">3</span><div><b>Bookmark Taleem Lens</b><p>Open this address and bookmark it. Teachers use it every day.</p><Row v={url} /></div></li>
+          <li><span className="n">4</span><div><b>Set the cabin</b><p>On that page, enter the <b>cabin number</b> and the <b>academy code</b> (once). Then the teacher just presses Start.</p></div></li>
         </ol>
       )}
       <p className="muted small">Many Chromebooks managed with a Google Admin console? The certificate can be pushed to all of them at once: see the Chromebook guide in Help.</p>

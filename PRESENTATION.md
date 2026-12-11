@@ -1,5 +1,7 @@
 # Démo Taleem Lens : script de présentation
 
+> **Obsolète** : ce script décrit la version « école » (matières, classes, codes enseignants). Le produit actuel enregistre par **cabine** (`Cabin_03/11-12-2026/09-00-04.webm`) : voir README.md et HANDOVER.md.
+
 Durée : environ 10 minutes. Les phrases en anglais sont à dire au client.
 
 ## Avant la réunion (5 min)

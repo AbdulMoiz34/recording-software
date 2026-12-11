@@ -13,8 +13,8 @@
 <table><tr><th>#</th><th>Test</th><th>Result</th></tr>
 <tr><td>A1</td><td>Taleem Lens is installed on the admin laptop; the "Taleem Lens" shortcut opens it.</td><td class="box">☐ OK</td></tr>
 <tr><td>A2</td><td>After restarting the admin laptop, Taleem Lens works without opening anything.</td><td class="box">☐ OK</td></tr>
-<tr><td>A3</td><td>The setup was completed by the school: school name, administrator account, recordings drive, subjects, classes, teachers.</td><td class="box">☐ OK</td></tr>
-<tr><td>A4</td><td>Teacher code cards printed and handed out.</td><td class="box">☐ OK</td></tr>
+<tr><td>A3</td><td>The setup was completed by the academy: academy name, administrator account, recordings drive, academy code.</td><td class="box">☐ OK</td></tr>
+<tr><td>A4</td><td>Every cabin&apos;s Chromebook set up once (certificate, bookmark, cabin number + academy code).</td><td class="box">☐ OK</td></tr>
 <tr><td>A5</td><td>System page: all checks green.</td><td class="box">☐ OK</td></tr></table>
 
 <h2>B. Recording (on a Chromebook)</h2>
@@ -22,17 +22,17 @@
 <tr><td>B1</td><td>The Chromebook opens the Taleem Lens bookmark without a security warning.</td><td class="box">☐ OK</td></tr>
 <tr><td>B2</td><td>A wrong code is refused; the right code signs the teacher in.</td><td class="box">☐ OK</td></tr>
 <tr><td>B3</td><td>A 5-minute recording of the entire screen with the teacher's voice is saved and plays in the Dashboard.</td><td class="box">☐ OK</td></tr>
-<tr><td>B4</td><td>The file is in <code>EDUCATION_SERVER\recordings\YEAR\Month\Teacher_NNN\Subject\Class\Date\lesson_NNN.webm</code>.</td><td class="box">☐ OK</td></tr>
+<tr><td>B4</td><td>The file is in <code>EDUCATION_SERVER\recordings\Cabin_NN\DD-MM-YYYY\HH-MM-SS.webm</code>; a 1-hour recording without stopping gives 2 files.</td><td class="box">☐ OK</td></tr>
 <tr><td>B5</td><td>A recording longer than the file length (e.g. 30 min) produces several files, without a gap.</td><td class="box">☐ OK</td></tr>
-<tr><td>B6</td><td>Wi-Fi switched off for 2 minutes during a recording, then on again: the lesson is complete.</td><td class="box">☐ OK</td></tr>
-<tr><td>B7</td><td>Two teachers record at the same time on two Chromebooks: both lessons are saved.</td><td class="box">☐ OK</td></tr></table>
+<tr><td>B6</td><td>Wi-Fi switched off for 2 minutes during a recording, then on again: the recording is complete.</td><td class="box">☐ OK</td></tr>
+<tr><td>B7</td><td>Two cabins record at the same time: both recordings are saved under their own cabin.</td><td class="box">☐ OK</td></tr></table>
 
 <h2>C. Administration</h2>
 <table><tr><th>#</th><th>Test</th><th>Result</th></tr>
 <tr><td>C1</td><td>Add a teacher, give a new code, rename, disable a teacher.</td><td class="box">☐ OK</td></tr>
 <tr><td>C2</td><td>Add a second administrator; they can sign in.</td><td class="box">☐ OK</td></tr>
-<tr><td>C3</td><td>Hide a lesson and show it again; delete a lesson (it goes to the trash).</td><td class="box">☐ OK</td></tr>
-<tr><td>C4</td><td>Teachers cannot open the Dashboard or watch lessons.</td><td class="box">☐ OK</td></tr>
+<tr><td>C3</td><td>Hide a recording and show it again; delete a recording (it goes to the trash).</td><td class="box">☐ OK</td></tr>
+<tr><td>C4</td><td>Teachers cannot open the Dashboard or watch recordings (administrator password needed).</td><td class="box">☐ OK</td></tr>
 <tr><td>C5</td><td>Backup to a second drive (if used): files are copied.</td><td class="box">☐ OK / ☐ not used</td></tr></table>
 
 <h2>D. Documents delivered</h2>
