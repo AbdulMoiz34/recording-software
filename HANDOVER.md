@@ -47,7 +47,6 @@ EDUCATION_SERVER/
 | Installation package (Node.js included) | `npm run package` → `release/TaleemLens-1.0.0.zip` (~36 MB). Not in git. **Must be built on Windows** (it copies the local `node.exe` and uses PowerShell). |
 | Client guides (English, printable, also in the app → Help) | `docs/`: installation, Chromebook setup, teacher, administrator, troubleshooting |
 | Acceptance checklist + sign-off (to do with the client after the pilot) | `delivery/acceptance-checklist.html` |
-| Internal delivery guide (French, for Gamaliel) | `delivery/GUIDE-DE-LIVRAISON.html` — section 4 below is its English summary |
 
 What `INSTALL.bat` does on the school's admin laptop: copies to `C:\TaleemLens`, registers the scheduled task **"Taleem Lens Server"** (SYSTEM, at startup, runs on battery, restarts on failure), firewall rule for TCP 4000/4443 on private/domain networks (offers to switch a Public Wi-Fi to Private), disables sleep and lid action, creates the "Taleem Lens" shortcut, starts the server and opens the setup wizard. Settings live in `C:\TaleemLens\data` and are kept on update; an hourly copy goes to `EDUCATION_SERVER\system_logs\config_backup`. `RESET-ADMIN.bat` recovers a lost admin password (run on the laptop itself).
 
@@ -69,7 +68,7 @@ Support: ask for a photo of the **System** page + `EDUCATION_SERVER\system_logs\
 
 | Area | Status |
 |---|---|
-| API (setup, cabin set-up, recording, ordering/duplicates, power cut, drive unplugged, index rebuild, hide/delete, settings, backup, brute-force lock, path safety, network access) | **91 automated tests pass** (`npm test`; also on Windows via GitHub Actions), on the dev copy and on the packaged build (`npm test`, `TL_SERVER=…/release/…/app/server/index.js`) |
+| API (setup, cabin set-up, recording, ordering/duplicates, power cut, drive unplugged, index rebuild, hide/delete, settings, backup, brute-force lock, path safety, network access) | **91 automated tests pass** (`npm test`), on the dev copy and on the packaged build (`npm test`, `TL_SERVER=…/release/…/app/server/index.js`) |
 | Setup wizard, Chromebook cabin set-up, recorder, dashboard (today by cabin, by cabin and date), settings, system pages | Tested in Chrome (Playwright screenshots) |
 | Power cut + tab closed during a recording → recording recovered | Tested with a simulated screen |
 | Real screen capture on a Windows PC | Tested by Gamaliel (works) |

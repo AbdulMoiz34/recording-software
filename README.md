@@ -19,14 +19,14 @@ npm install
 npm start          # builds the web app, then serves on http://localhost:4000 (and https://<LAN-IP>:4443)
 ```
 
-The first start opens the setup wizard. Local settings go to `data/` (git-ignored). Test accounts: `tests/TEST-ACCOUNTS.md`.
+The first start opens the setup wizard. Local settings go to `data/` (git-ignored).
 
 During UI work: `npm run server` in one terminal and `npx vite` in another (Vite proxies `/api` and `/media` to port 4000).
 
 ## Test and package
 
 ```bash
-npm test           # API tests on a throw-away server + certificate/settings unit tests (also run by GitHub Actions on Linux and Windows)
+npm test           # API tests on a throw-away server + certificate/settings unit tests
 npm run package    # release/TaleemLens-<version>.zip — Node.js included, installer, guides
 ```
 
@@ -35,16 +35,6 @@ Bump `version` in `package.json` before packaging a new release. Installing a ne
 ### Build the ZIP on any computer (Mac, Linux or Windows)
 
 `npm run package` downloads the official Windows `node.exe` from nodejs.org (latest 24.x LTS, SHA-256 checked, cached in `release/.node`) and zips everything with the system's `zip` (PowerShell on Windows). Copy `release/TaleemLens-<version>.zip` to the admin laptop (USB stick, Google Drive), Extract All, `INSTALL.bat`. Offline: `TL_NODE_EXE=/path/to/node.exe npm run package`.
-
-### Release for the admin laptop (GitHub Actions, when billing allows)
-
-The admin laptop needs no Git, Node.js or npm. GitHub builds the package on a clean Windows machine, **installs it there for real** (scheduled task, firewall, server start, restart) and publishes it (`.github/workflows/package.yml`):
-
-```bash
-git tag v1.1.0 && git push origin v1.1.0   # same number as "version" in package.json
-```
-
-Then on the admin laptop: GitHub → **Releases** → download `TaleemLens-1.1.0.zip` → Extract All → `INSTALL.bat`. Every push to `main` also attaches the ZIP to its run (Actions → run → Artifacts) for testing.
 
 ## Layout
 
