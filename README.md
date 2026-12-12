@@ -30,7 +30,17 @@ npm test           # API tests on a throw-away server + certificate/settings uni
 npm run package    # release/TaleemLens-<version>.zip — Node.js included, installer, guides
 ```
 
-Bump `version` in `package.json` before packaging a new release. Installing a newer ZIP keeps the school's settings and recordings.
+Bump `version` in `package.json` before packaging a new release. Installing a newer ZIP keeps the academy's settings and recordings.
+
+### Release for the admin laptop (recommended)
+
+The admin laptop needs no Git, Node.js or npm. GitHub builds the package on a clean Windows machine, **installs it there for real** (scheduled task, firewall, server start, restart) and publishes it (`.github/workflows/package.yml`):
+
+```bash
+git tag v1.1.0 && git push origin v1.1.0   # same number as "version" in package.json
+```
+
+Then on the admin laptop: GitHub → **Releases** → download `TaleemLens-1.1.0.zip` → Extract All → `INSTALL.bat`. Every push to `main` also attaches the ZIP to its run (Actions → run → Artifacts) for testing.
 
 ## Layout
 
