@@ -1,7 +1,6 @@
 # Taleem Lens installer ??? run through INSTALL.bat (as administrator).
 # Installs or updates Taleem Lens in C:\TaleemLens. Settings (data\) and recordings are never touched.
-# -Unattended: no questions, no browser (used by the automatic test install on GitHub)
-param([string]$Source = (Split-Path -Parent $PSScriptRoot), [switch]$Unattended)
+param([string]$Source = (Split-Path -Parent $PSScriptRoot))
 
 $ErrorActionPreference = 'Stop'
 $Dest = 'C:\TaleemLens'
@@ -82,7 +81,7 @@ try {
   $public = Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $_.NetworkCategory -eq 'Public' }
   foreach ($n in $public) {
     Warn "The network '$($n.Name)' is set as PUBLIC: Chromebooks cannot reach this laptop on a public network."
-    $answer = if ($Unattended) { 'N' } else { Read-Host "    Is '$($n.Name)' the school network? Set it as PRIVATE now? (Y/N)" }
+    $answer = Read-Host "    Is '$($n.Name)' the school network? Set it as PRIVATE now? (Y/N)"
     if ($answer -match '^[YyOo]') {
       Set-NetConnectionProfile -InterfaceIndex $n.InterfaceIndex -NetworkCategory Private
       Ok "'$($n.Name)' is now a private network."
@@ -155,7 +154,7 @@ try {
   if ($updating) { Write-Host '   Update complete: your settings and recordings are unchanged.' -ForegroundColor Green }
   else { Write-Host '   Taleem Lens opens now: follow the setup (about 5 minutes).' -ForegroundColor Green }
   Write-Host '  ======================================================' -ForegroundColor Green
-  if (-not $Unattended) { Start-Process powershell -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Dest\scripts\open.ps1`"" }
+  Start-Process powershell -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Dest\scripts\open.ps1`"
 }
 catch {
   Write-Host ''

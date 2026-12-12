@@ -360,8 +360,6 @@ app.delete('/api/admins/:id', needAdmin, (req, res) => {
 // Network (Chromebooks need HTTPS) and system status
 // =====================================================================
 const CERT_DIR = path.join(S.DATA_DIR, 'certs');
-const OLD_CERT_DIR = path.join(S.APP_ROOT, 'certs');
-if (!fs.existsSync(CERT_DIR) && fs.existsSync(path.join(OLD_CERT_DIR, 'ca.crt'))) fs.cpSync(OLD_CERT_DIR, CERT_DIR, { recursive: true });
 
 const lanIps = () => Object.values(os.networkInterfaces()).flat()
   .filter((i) => i && i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.'))

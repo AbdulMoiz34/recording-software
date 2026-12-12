@@ -1,6 +1,11 @@
 // Builds the delivery package: npm run package  →  release/TaleemLens-<version>.zip
-// The ZIP contains everything the school needs (Node.js included): unzip, run INSTALL.bat.
+// The ZIP contains everything the academy needs (Node.js for Windows included): unzip, run INSTALL.bat.
+// Works on a Mac, Linux or Windows: the app's libraries are plain JavaScript, and the Windows
+// node.exe is the official one from nodejs.org (checked against its SHA-256), not the builder's.
+//   TL_NODE_VERSION=v24.12.0   pin an exact Node.js version (default: latest 24.x LTS)
+//   TL_NODE_EXE=C:\path\node.exe  use this Windows node.exe instead of downloading (offline)
 import { execSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,10 +20,8 @@ const run = (cmd, cwd = ROOT) => execSync(cmd, { cwd, stdio: 'inherit' });
 const copy = (from, to) => fs.cpSync(path.join(ROOT, from), path.join(OUT, to), { recursive: true });
 const say = (m) => console.log(`\n> ${m}`);
 
-// The lesson index uses Node's built-in SQLite (node:sqlite, without a flag since 22.13).
-// The package ships THIS Node.js: build with a pinned LTS version (22.13+ or 24.x).
-const [maj, min] = process.versions.node.split('.').map(Number);
-if (maj < 22 || (maj === 22 && min < 13)) throw new Error(`Build with Node.js 22.13 or newer (this is ${process.version}).`);
+// The recordings index uses Node's built-in SQLite: the shipped Node.js must be 22.13+ (24.x LTS).
+const tooOld = (v) => { const [a, b] = v.replace('v', '').split('.').map(Number); return a < 22 || (a === 22 && b < 13); };
 
 say(`Building ${NAME}`);
 fs.rmSync(OUT, { recursive: true, force: true });
@@ -39,11 +42,9 @@ say('Production libraries only (npm ci --omit=dev)');
 run('npm ci --omit=dev --no-audit --no-fund --ignore-scripts', path.join(OUT, 'app'));
 fs.rmSync(path.join(OUT, 'app', 'package-lock.json'));
 
-say(`Node.js runtime ${process.version} (from this PC, no download)`);
+say('Node.js for Windows (official build)');
 fs.mkdirSync(path.join(OUT, 'node'));
-fs.copyFileSync(process.execPath, path.join(OUT, 'node', 'node.exe'));
-const nodeLicense = path.join(path.dirname(process.execPath), 'LICENSE');
-if (fs.existsSync(nodeLicense)) fs.copyFileSync(nodeLicense, path.join(OUT, 'node', 'LICENSE'));
+await windowsNode(path.join(OUT, 'node'));
 
 say('Installer, guides, icon');
 for (const f of ['INSTALL.bat', 'UNINSTALL.bat', 'RESET-ADMIN.bat', 'README.txt']) copy('installer/' + f, f);
@@ -65,7 +66,8 @@ for (const bad of ['data', 'certs', 'EDUCATION_SERVER', 'test-storage']) {
 }
 
 say('ZIP');
-run(`powershell -NoProfile -Command "Compress-Archive -Path '${OUT}' -DestinationPath '${ZIP}' -CompressionLevel Optimal -Force"`);
+if (process.platform === 'win32') run(`powershell -NoProfile -Command "Compress-Archive -Path '${OUT}' -DestinationPath '${ZIP}' -CompressionLevel Optimal -Force"`);
+else run(`zip -r -q -X "${ZIP}" "${NAME}"`, REL); // macOS and Linux
 const mb = (b) => (b / 1e6).toFixed(1) + ' MB';
 console.log(`\nDone: ${ZIP} (${mb(fs.statSync(ZIP).size)})`);
 
@@ -76,4 +78,36 @@ function walk(dir) {
     if (e.isDirectory()) out.push(...walk(p)); else out.push(p);
   }
   return out;
+}
+
+// Official Windows node.exe from nodejs.org, checked against SHASUMS256.txt, cached in release/.node
+async function windowsNode(dest) {
+  if (process.env.TL_NODE_EXE) {
+    fs.copyFileSync(process.env.TL_NODE_EXE, path.join(dest, 'node.exe'));
+    console.log(`  node.exe from ${process.env.TL_NODE_EXE} (TL_NODE_EXE)`);
+    return;
+  }
+  const get = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(`Download failed (${r.status}): ${url}`); return r; };
+  let version = process.env.TL_NODE_VERSION;
+  if (!version) {
+    const list = await (await get('https://nodejs.org/dist/index.json')).json();
+    version = list.find((x) => x.version.startsWith('v24.') && x.lts)?.version;
+    if (!version) throw new Error('No Node.js 24 LTS found on nodejs.org');
+  }
+  if (tooOld(version)) throw new Error(`Node.js ${version} is too old: 22.13 or newer is needed.`);
+  const cache = path.join(REL, '.node', version);
+  const exe = path.join(cache, 'node.exe');
+  const sums = await (await get(`https://nodejs.org/dist/${version}/SHASUMS256.txt`)).text();
+  const want = sums.split('\n').find((l) => l.trim().endsWith(' win-x64/node.exe'))?.split(/\s+/)[0];
+  if (!want) throw new Error(`No checksum for win-x64/node.exe in ${version}`);
+  const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+  if (!fs.existsSync(exe) || sha(exe) !== want) {
+    console.log(`  downloading Node.js ${version} for Windows (about 80 MB)…`);
+    fs.mkdirSync(cache, { recursive: true });
+    fs.writeFileSync(exe, Buffer.from(await (await get(`https://nodejs.org/dist/${version}/win-x64/node.exe`)).arrayBuffer()));
+    if (sha(exe) !== want) { fs.rmSync(exe); throw new Error('node.exe checksum mismatch: download refused'); }
+  }
+  fs.copyFileSync(exe, path.join(dest, 'node.exe'));
+  try { fs.writeFileSync(path.join(dest, 'LICENSE'), await (await get(`https://raw.githubusercontent.com/nodejs/node/${version}/LICENSE`)).text()); } catch { console.log('  (Node.js LICENSE not downloaded)'); }
+  console.log(`  Node.js ${version} for Windows, SHA-256 checked`);
 }
