@@ -32,7 +32,11 @@ npm run package    # release/TaleemLens-<version>.zip — Node.js included, inst
 
 Bump `version` in `package.json` before packaging a new release. Installing a newer ZIP keeps the academy's settings and recordings.
 
-### Release for the admin laptop (recommended)
+### Build the ZIP on any computer (Mac, Linux or Windows)
+
+`npm run package` downloads the official Windows `node.exe` from nodejs.org (latest 24.x LTS, SHA-256 checked, cached in `release/.node`) and zips everything with the system's `zip` (PowerShell on Windows). Copy `release/TaleemLens-<version>.zip` to the admin laptop (USB stick, Google Drive), Extract All, `INSTALL.bat`. Offline: `TL_NODE_EXE=/path/to/node.exe npm run package`.
+
+### Release for the admin laptop (GitHub Actions, when billing allows)
 
 The admin laptop needs no Git, Node.js or npm. GitHub builds the package on a clean Windows machine, **installs it there for real** (scheduled task, firewall, server start, restart) and publishes it (`.github/workflows/package.yml`):
 
