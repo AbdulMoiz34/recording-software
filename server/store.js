@@ -414,7 +414,14 @@ export async function moveToTrash(abs, why = 'DELETE') {
   await renameRetry(abs, dest);
   const meta = abs.replace(/\.webm(\.part)?$/, '.json');
   if (fs.existsSync(meta)) await renameRetry(meta, dest.replace(/\.webm(\.part)?$/, '.json'));
-  idx.remove(relOf(abs));
+  
+  // Check if database index is available before removing entry
+  if (idx && typeof idx.remove === 'function') {
+    idx.remove(relOf(abs));
+  } else {
+    log(`WARNING: Database index not available, cannot remove ${toPosix(rel)} from index (file still moved to trash)`);
+  }
+  
   log(`${why} ${toPosix(rel)} → trash`);
 }
 
