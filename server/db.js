@@ -129,7 +129,7 @@ export const byRel = (rel) => toRec(q.byRel.get(rel));
 export const addPiece = (id, size, at) => q.piece.run(size, at, id);
 export const finish = (l) => q.finish.run(l.status, l.closedAt ?? null, l.durationSec ?? null, l.note || '', l.byClient ? 1 : 0, l.id);
 export const setHidden = (rel, hidden) => q.hidden.run(hidden ? 1 : 0, rel).changes > 0;
-export const remove = (rel) => q.remove.run(rel);
+export const remove = (rel) => q?.remove?.run(rel);
 export const openRecordings = () => q.open.all().map(toRec);
 export const staleOpen = (before) => q.staleOpen.all(before).map(toRec);
 export const needBackup = () => q.needBackup.all().map(toRec);
