@@ -154,7 +154,7 @@ try {
   if ($updating) { Write-Host '   Update complete: your settings and recordings are unchanged.' -ForegroundColor Green }
   else { Write-Host '   Taleem Lens opens now: follow the setup (about 5 minutes).' -ForegroundColor Green }
   Write-Host '  ======================================================' -ForegroundColor Green
-  Start-Process powershell -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Dest\scripts\open.ps1`"
+  Start-Process powershell -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Dest\scripts\open.ps1`""
 }
 catch {
   Write-Host ''
