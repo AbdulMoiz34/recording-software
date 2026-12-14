@@ -318,25 +318,8 @@ function Tree({ recs, root = '', onPlay }) {
   );
 }
 
-// Playback speeds, as in VLC: [ slower, ] faster. The choice is remembered for the next video.
-const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
-const savedSpeed = () => { try { const v = Number(localStorage.getItem('lqa-speed')); return SPEEDS.includes(v) ? v : 1; } catch { return 1; } };
-
 function Player({ rec, onClose }) {
   const ref = useRef(null);
-  const [speed, setSpeed] = useState(savedSpeed);
-  useEffect(() => {
-    if (ref.current) ref.current.playbackRate = speed;
-    try { localStorage.setItem('lqa-speed', String(speed)); } catch {}
-  }, [speed]);
-  useEffect(() => {
-    const k = (e) => {
-      if (e.key !== '[' && e.key !== ']') return;
-      setSpeed((s) => SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, SPEEDS.indexOf(s) + (e.key === ']' ? 1 : -1)))]);
-    };
-    addEventListener('keydown', k);
-    return () => removeEventListener('keydown', k);
-  }, []);
   // MediaRecorder files have no duration header: seek to the end once so the bar works
   function fixDuration() {
     const v = ref.current;
@@ -354,15 +337,7 @@ function Player({ rec, onClose }) {
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" /></button>
         </div>
-        <video ref={ref} key={rec.url + rec.bytes} src={rec.url} controls autoPlay
-          onLoadedMetadata={(e) => { e.currentTarget.playbackRate = speed; fixDuration(); }} />
-        <div className="speed-bar">
-          <span className="muted small">Speed</span>
-          <div className="seg small">
-            {SPEEDS.map((x) => <button key={x} className={x === speed ? 'on' : ''} onClick={() => setSpeed(x)}>{x}×</button>)}
-          </div>
-          <span className="muted small speed-keys">Keys: [ slower · ] faster</span>
-        </div>
+        <video ref={ref} key={rec.url + rec.bytes} src={rec.url} controls autoPlay onLoadedMetadata={fixDuration} />
         <div className="modal-foot"><Icon name="folder" size={15} /><code>{rec.path}</code></div>
     </Modal>
   );
