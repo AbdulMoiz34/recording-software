@@ -1,5 +1,5 @@
 @echo off
-title Taleem Lens - Reset an administrator password
+title LQA Recorder - Reset an administrator password
 rem Use only if every administrator password is lost. Run on the admin laptop.
 
 net session >nul 2>&1
@@ -16,12 +16,12 @@ powershell -NoProfile -Command "$p = Read-Host '  New password (at least 8 chara
 set /p TL_PASS=<"%TEMP%\tl_pw.txt"
 del "%TEMP%\tl_pw.txt" >nul 2>&1
 
-schtasks /End /TN "Taleem Lens Server" >nul 2>&1
+schtasks /End /TN "LQA Recorder Server" >nul 2>&1
 powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.ExecutablePath -like '%~dp0*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Get-CimInstance Win32_Process -Filter \"Name='cmd.exe'\" | Where-Object { $_.CommandLine -like '*run-server.cmd*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
-set "TALEEM_DATA=%~dp0data"
+set "LQA_DATA=%~dp0data"
 "%~dp0node\node.exe" "%~dp0app\server\reset-admin.js" "%TL_USER%" "%TL_PASS%"
 set TL_PASS=
-schtasks /Run /TN "Taleem Lens Server" >nul 2>&1
+schtasks /Run /TN "LQA Recorder Server" >nul 2>&1
 echo.
-echo  Taleem Lens restarts. Sign in with the new password.
+echo  LQA Recorder restarts. Sign in with the new password.
 pause

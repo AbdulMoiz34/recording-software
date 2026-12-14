@@ -3,7 +3,7 @@
 // if the Wi-Fi drops, the power goes out or the tab is closed, nothing is lost.
 // Pieces still waiting are sent automatically the next time the page opens.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const DB = 'taleem-lens', STORE = 'queue';
+const DB = 'taleem-lens', STORE = 'queue'; // first version's name: renaming it would lose waiting pieces
 
 function openDb() {
   return new Promise((resolve) => {
@@ -129,8 +129,8 @@ export class Uploader {
   }
 
   async send(op) {
-    // The cabin's token travels with every piece: the right cabin's file, even if this Chromebook changed cabin since
-    // X-Client-Time: this device's clock, so the server can correct a wrong clock
+    // Each piece carries its cabin's token (the right file even if this Chromebook changed cabin since)
+    // and this device's clock (X-Client-Time), so the server can correct a wrong clock
     const headers = { 'X-Client-Time': String(Date.now()), ...(op.auth ? { 'X-Upload-Token': op.auth } : {}) };
     let url, body;
     if (op.type === 'create') {
@@ -140,7 +140,7 @@ export class Uploader {
     } else {
       url = `/api/segments/${op.segmentId}/finish`; headers['Content-Type'] = 'application/json'; body = JSON.stringify({ durationSec: op.durationSec });
     }
-    // A request that gets no answer is abandoned and tried again (a hung request used to freeze the queue)
+    // A request that gets no answer is abandoned and tried again, so a hung request never freezes the queue
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), op.type === 'chunk' ? 90000 : 20000);
     let r;

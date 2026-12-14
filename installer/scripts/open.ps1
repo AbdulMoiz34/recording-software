@@ -1,4 +1,4 @@
-# Opens Taleem Lens in its own window (desktop / Start menu shortcut).
+# Opens LQA Recorder in its own window (desktop / Start menu shortcut).
 $ErrorActionPreference = 'SilentlyContinue'
 $url = 'http://localhost:4000'
 
@@ -8,7 +8,7 @@ function Test-Up {
 
 if (-not (Test-Up)) {
   # the server should run on its own; if not, start it
-  Start-ScheduledTask -TaskName 'Taleem Lens Server'
+  Start-ScheduledTask -TaskName 'LQA Recorder Server'
   for ($i = 0; $i -lt 60 -and -not (Test-Up); $i++) { Start-Sleep -Milliseconds 500 }
 }
 

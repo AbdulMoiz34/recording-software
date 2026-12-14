@@ -1,5 +1,5 @@
 // Formatting shared by every page (sizes, durations, dates, cabins, names).
-export const APP_NAME = 'Taleem Lens'; // the product's name, as shown in every screen
+export const APP_NAME = 'LQA Recorder'; // the product's name, as shown in every screen
 
 const pad = (n) => String(n).padStart(2, '0');
 

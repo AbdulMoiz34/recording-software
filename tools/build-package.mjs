@@ -1,9 +1,9 @@
-// Builds the delivery package: npm run package  →  release/TaleemLens-<version>.zip
+// Builds the delivery package: npm run package  →  release/LQARecorder-<version>.zip
 // The ZIP contains everything the academy needs (Node.js for Windows included): unzip, run INSTALL.bat.
 // Works on a Mac, Linux or Windows: the app's libraries are plain JavaScript, and the Windows
 // node.exe is the official one from nodejs.org (checked against its SHA-256), not the builder's.
-//   TL_NODE_VERSION=v24.12.0   pin an exact Node.js version (default: latest 24.x LTS)
-//   TL_NODE_EXE=C:\path\node.exe  use this Windows node.exe instead of downloading (offline)
+//   LQA_NODE_VERSION=v24.12.0   pin an exact Node.js version (default: latest 24.x LTS)
+//   LQA_NODE_EXE=C:\path\node.exe  use this Windows node.exe instead of downloading (offline)
 import { execSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-const NAME = `TaleemLens-${pkg.version}`;
+const NAME = `LQARecorder-${pkg.version}`;
 const REL = path.join(ROOT, 'release');
 const OUT = path.join(REL, NAME);
 const ZIP = path.join(REL, `${NAME}.zip`);
@@ -50,7 +50,7 @@ say('Installer, guides, icon');
 for (const f of ['INSTALL.bat', 'UNINSTALL.bat', 'RESET-ADMIN.bat', 'README.txt']) copy('installer/' + f, f);
 copy('installer/scripts', 'scripts');
 copy('docs', 'docs');
-copy('taleem-lens.ico', 'taleem-lens.ico');
+copy('installer/lqa-recorder.ico', 'lqa-recorder.ico');
 
 // Windows scripts must use CRLF line endings (labels and goto break otherwise)
 for (const f of walk(OUT)) {
@@ -82,13 +82,13 @@ function walk(dir) {
 
 // Official Windows node.exe from nodejs.org, checked against SHASUMS256.txt, cached in release/.node
 async function windowsNode(dest) {
-  if (process.env.TL_NODE_EXE) {
-    fs.copyFileSync(process.env.TL_NODE_EXE, path.join(dest, 'node.exe'));
-    console.log(`  node.exe from ${process.env.TL_NODE_EXE} (TL_NODE_EXE)`);
+  if (process.env.LQA_NODE_EXE) {
+    fs.copyFileSync(process.env.LQA_NODE_EXE, path.join(dest, 'node.exe'));
+    console.log(`  node.exe from ${process.env.LQA_NODE_EXE} (LQA_NODE_EXE)`);
     return;
   }
   const get = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(`Download failed (${r.status}): ${url}`); return r; };
-  let version = process.env.TL_NODE_VERSION;
+  let version = process.env.LQA_NODE_VERSION;
   if (!version) {
     const list = await (await get('https://nodejs.org/dist/index.json')).json();
     version = list.find((x) => x.version.startsWith('v24.') && x.lts)?.version;

@@ -77,7 +77,7 @@ export async function emptyTrash() {
   let purged = 0;
   for (const f of await st.walk(st.P.trash, () => true)) {
     const s = await fsp.stat(f);
-    // ctime = when the file was moved into the trash
+    // dated when it was moved to the trash (store.js moveToTrash)
     if (Math.max(s.ctimeMs, s.mtimeMs) < limit) { await fsp.unlink(f); purged++; }
   }
   if (purged) st.log(`TRASH emptied: ${purged} file(s) deleted more than ${TRASH_DAYS} days ago removed`);
@@ -109,8 +109,6 @@ export async function saveConfigCopy() {
   await st.writeFileAtomic(path.join(dest, 'settings.json'), JSON.stringify(safeSettings, null, 2));
   const ca = path.join(S.DATA_DIR, 'certs', 'ca.crt');
   if (fs.existsSync(ca)) await fsp.copyFile(ca, path.join(dest, 'certs', 'ca.crt'));
-  // copies made by version 1.0.0 contained the private keys: remove them
-  for (const f of ['ca.key', 'server.key', 'server.crt', 'server.json']) await fsp.rm(path.join(dest, 'certs', f), { force: true });
 }
 
 export function startJobs() {

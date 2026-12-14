@@ -1,5 +1,5 @@
 @echo off
-title Taleem Lens - Uninstall
+title LQA Recorder - Uninstall
 rem Removes the program. The recordings and the settings are NOT deleted.
 
 net session >nul 2>&1

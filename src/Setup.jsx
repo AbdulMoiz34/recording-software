@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import Icon, { Logo } from './icons.jsx';
+import Icon, { LogoFull } from './icons.jsx';
 import { get, post } from './api.js';
 import { APP_NAME, BYTES_PER_HOUR, mb, onDrive } from './format.js';
 import { Alert, DrivePicker, Spinner, useAction } from './components.jsx';
@@ -85,7 +85,7 @@ export default function Setup({ onDone }) {
 
   return (
     <div className="setup">
-      <div className="setup-head"><Logo size={40} /><div><b>{APP_NAME}</b><small>First-time setup · about 5 minutes</small></div></div>
+      <div className="setup-head"><LogoFull width={150} /><div><b>{APP_NAME}</b><small>First-time setup · about 5 minutes</small></div></div>
       <ol className="stepper">
         {STEPS.map((s, i) => <li key={s} className={i === step ? 'on' : i < step ? 'done' : ''}><span>{i < step ? <Icon name="check" size={13} /> : i + 1}</span>{s}</li>)}
       </ol>
@@ -95,7 +95,7 @@ export default function Setup({ onDone }) {
           <>
             <h1>Welcome</h1>
             <p className="lead">Let&apos;s set up {APP_NAME} for your academy. Everything can be changed later in Settings.</p>
-            <label className="lbl">Academy name<input autoFocus value={f.schoolName} onChange={set('schoolName')} placeholder="e.g. Noor Online Academy" /></label>
+            <label className="lbl">Academy name<input autoFocus value={f.schoolName} onChange={set('schoolName')} placeholder="e.g. Learning Quran Academy" /></label>
           </>
         )}
 
@@ -103,7 +103,7 @@ export default function Setup({ onDone }) {
           <>
             <h1>Administrator account</h1>
             <p className="lead">The administrator watches the recordings and changes the settings. You can add more administrators later.</p>
-            <label className="lbl">Full name<input autoFocus value={f.adminName} onChange={set('adminName')} placeholder="e.g. Isaac Mawouenan" /></label>
+            <label className="lbl">Full name<input autoFocus value={f.adminName} onChange={set('adminName')} placeholder="e.g. Ahmed Khan" /></label>
             <label className="lbl">Username<input value={f.username} onChange={set('username')} autoComplete="username" /></label>
             <div className="two">
               <label className="lbl">Password<input type="password" value={f.password} onChange={set('password')} autoComplete="new-password" placeholder="at least 8 characters" /></label>

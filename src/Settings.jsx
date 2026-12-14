@@ -42,7 +42,7 @@ export default function Settings({ me }) {
   );
 }
 
-// ---------------------------------------------------------------- academy & recording
+// ---- academy & recording ----
 const QUALITIES = [
   { id: 'class', label: 'Class mode', sub: 'recommended · 5 images/s', bph: BYTES_PER_HOUR.class },
   { id: 'smooth', label: 'Smooth', sub: '15 images/s · 4× the space', bph: BYTES_PER_HOUR.smooth },
@@ -68,7 +68,7 @@ function Academy({ s, reload, notify }) {
   );
 }
 
-// ---------------------------------------------------------------- academy code
+// ---- academy code ----
 function AcademyCode({ notify }) {
   const { busy, error, run } = useAction(notify);
   const [code, setCode] = useState('');
@@ -89,7 +89,7 @@ function AcademyCode({ notify }) {
   );
 }
 
-// ---------------------------------------------------------------- storage
+// ---- storage ----
 function Storage({ s, reload, notify }) {
   const { busy, error, setError, run } = useAction(notify);
   const [drives, setDrives] = useState([]);
@@ -138,7 +138,7 @@ function Storage({ s, reload, notify }) {
   );
 }
 
-// ---------------------------------------------------------------- admins
+// ---- admins ----
 function Admins({ s, me, reload, notify }) {
   const { busy, error, run } = useAction(notify);
   const [add, setAdd] = useState(null);

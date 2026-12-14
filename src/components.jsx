@@ -1,7 +1,7 @@
 // Building blocks shared by every page.
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import Icon, { Logo } from './icons.jsx';
+import Icon, { LogoFull } from './icons.jsx';
 import { mb, onDrive } from './format.js';
 
 // Escape closes the window that is open
@@ -32,7 +32,7 @@ export function Alert({ kind = 'error', icon, children }) {
 
 // Full page while something loads or waits
 export function Splash({ children }) {
-  return <div className="boot"><Logo size={48} /><p>{children}</p></div>;
+  return <div className="boot"><LogoFull width={240} /><p>{children}</p></div>;
 }
 
 export function Spinner() { return <span className="spinner" aria-hidden="true" />; }

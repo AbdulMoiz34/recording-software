@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Logo } from './icons.jsx';
+import { LogoFull } from './icons.jsx';
 import { post } from './api.js';
 import { Alert, Spinner, useAction } from './components.jsx';
 
@@ -15,7 +15,7 @@ export function AdminLogin({ schoolName, onSignedIn }) {
   return (
     <div className="auth">
       <form className="auth-card" onSubmit={submit}>
-        <Logo size={44} />
+        <LogoFull width={220} />
         <h1>Administrator</h1>
         <p className="muted">{schoolName}</p>
         <label className="lbl">Username<input autoFocus value={u} onChange={(e) => setU(e.target.value)} autoComplete="username" /></label>

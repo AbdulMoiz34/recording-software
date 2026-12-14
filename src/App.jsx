@@ -41,7 +41,7 @@ export default function App() {
   return <AdminApp status={status} server={server} />;
 }
 
-// ---------------------------------------------------------------- cabins' Chromebooks
+// ---- cabins' Chromebooks ----
 function RecorderApp({ status, server }) {
   return (
     <div className="rec-app">
@@ -56,7 +56,7 @@ function RecorderApp({ status, server }) {
   );
 }
 
-// ---------------------------------------------------------------- the admin laptop
+// ---- the admin laptop ----
 const routeOf = () => { const r = location.hash.replace('#/', '').split('?')[0]; return ['admin', 'settings', 'system', 'help'].includes(r) ? r : 'admin'; };
 
 function AdminApp({ status, server }) {

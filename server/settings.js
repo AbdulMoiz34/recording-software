@@ -7,11 +7,10 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 export const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const DATA_DIR = path.resolve(process.env.TALEEM_DATA || path.join(APP_ROOT, 'data'));
+export const DATA_DIR = path.resolve(process.env.LQA_DATA || path.join(APP_ROOT, 'data'));
 const FILE = path.join(DATA_DIR, 'settings.json');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
-// only used before the setup wizard has run
 export const DEFAULT_STORAGE = path.join(DATA_DIR, '..', 'EDUCATION_SERVER');
 
 const DEFAULTS = () => ({

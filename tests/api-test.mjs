@@ -8,18 +8,18 @@ import { fileURLToPath } from 'node:url';
 import https from 'node:https';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'taleem-test-'));
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lqa-test-'));
 const PORT = 4100 + Math.floor(Math.random() * 300);
 const B = `http://localhost:${PORT}`;
 
-// TL_SERVER=…/release/TaleemLens-x/app/server/index.js tests the packaged version
-const SERVER = process.env.TL_SERVER || path.join(ROOT, 'server', 'index.js');
+// LQA_SERVER=…/release/LQARecorder-x/app/server/index.js tests the packaged version
+const SERVER = process.env.LQA_SERVER || path.join(ROOT, 'server', 'index.js');
 console.log('Testing ' + SERVER + ' with Node ' + process.version);
 let out = '';
 let srv;
 function startServer() {
   srv = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, TALEEM_DATA: path.join(TMP, 'data'), PORT: String(PORT), HTTPS_PORT: String(PORT + 400) },
+    env: { ...process.env, LQA_DATA: path.join(TMP, 'data'), PORT: String(PORT), HTTPS_PORT: String(PORT + 400) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   srv.stdout.on('data', (d) => { out += d; });

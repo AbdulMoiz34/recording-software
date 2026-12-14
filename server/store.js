@@ -17,17 +17,15 @@ const VIDEO = /\.webm(\.part)?$/; // a recording: finished (.webm) or being writ
 // 2026-12-11 ↔ 11-12-2026 (the folders use the academy's day-month-year; the index sorts year first)
 const flipDate = (d) => d.split('-').reverse().join('-');
 const localKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-// Seconds between the first and the last piece (when the Chromebook did not send the duration)
 const elapsedSec = (l) => Math.max(0, Math.round((l.lastChunkAt - Date.parse(l.startedAt)) / 1000));
 
-// Free and total space of the drive holding `dir`, or null (drive missing)
 export async function diskSpace(dir) {
   try { const s = await fsp.statfs(dir); return { free: s.bavail * s.bsize, total: s.blocks * s.bsize }; } catch { return null; }
 }
-// Is `dir` the folder `parent` or inside it? (Windows paths: case does not matter)
+// Windows paths: case does not matter
 export const isInside = (dir, parent) => (path.resolve(dir) + path.sep).toLowerCase().startsWith((path.resolve(parent) + path.sep).toLowerCase());
 
-// ---- folder layout (follows the storage folder chosen in the settings) ----
+// ---- folder layout ----
 export let P = null;
 export function paths(root = S.get().storagePath) {
   const r = path.resolve(root);
@@ -132,11 +130,10 @@ export function useStorage(root) {
   P = paths(root);
   available = false;
   lastTry = Date.now();
-  if (!S.get().configured) return; // before the setup: the folder is chosen in the setup wizard
+  if (!S.get().configured) return;
   try {
-    // The recordings folder must already exist (made by the setup or the Storage settings).
-    // Never re-create it: with the drive unplugged that would quietly record onto another disk.
-    // (Another drive may now have the old letter: its folder has another id and is not used.)
+    // Never re-create a missing folder: with the drive unplugged that would quietly record onto
+    // another disk. A drive that now has the old letter has another id and is not used either.
     const id = S.get().storageId;
     const ours = (r) => fs.existsSync(r) && (!id || !readId(r) || readId(r) === id);
     if (!ours(P.root)) {
@@ -169,13 +166,12 @@ export function setStorage(dir) {
   useStorage(S.get().storagePath);
 }
 
-// The drive was missing: try again (at most every 5 s) when a request needs it
 export function retryStorage() {
   if (!available && Date.now() - lastTry >= 4000) useStorage(S.get().storagePath);
   return available;
 }
 // Every 5 s, without waiting for a cabin to send something: the drive plugged in after the
-// laptop started (Windows starts Taleem Lens before USB drives are ready), or unplugged.
+// laptop started (Windows starts LQA Recorder before USB drives are ready), or unplugged.
 export function watchDrive() {
   if (!S.get().configured) return;
   if (available) checkDrive(); else retryStorage();
@@ -232,7 +228,6 @@ async function writeMeta(l) {
 // ---- recordings (one file per 30 minutes) ----
 export const findRecording = (id) => (id == null ? null : idx.bySegment(id));
 
-// recordings/Cabin_03/11-12-2026/09-00-04.webm(.part), named by its start time (this laptop's clock)
 export async function createRecording({ id, sessionId, cabin, when }) {
   const dateKey = localKey(when);
   const dirs = [cabin, flipDate(dateKey)];
@@ -302,14 +297,12 @@ export async function setHidden(abs, hidden) {
 export const liveRecordings = () => (available ? idx.openRecordings().filter(isLive) : []);
 export const staleRecordings = (before) => (available ? idx.staleOpen(before) : []);
 
-// ---- the dashboard ----
-// One page of recordings, filtered by the server (never the whole list)
+// ---- the dashboard (one page at a time, never the whole list) ----
 export function listRecordings(filter = {}, limit = 50, offset = 0) {
   if (!available) return { items: [], total: 0, hiddenCount: 0, facets: { cabins: [], dates: [] }, driveMissing: true };
   const { items, total, hiddenCount } = idx.list(filter, limit, offset);
   return { items: items.map(toApi), total, hiddenCount, facets: idx.facets(filter.cabin), indexing };
 }
-// One day, per cabin (the dashboard's "Cabins" summary)
 export function daySummary(dateKey) {
   if (!available) return [];
   const live = new Set(liveRecordings().map((l) => l.cabin));
@@ -362,7 +355,6 @@ async function doSync(why) {
   const known = new Map(idx.allBrief().map((r) => [r.rel_path, r]));
   if (!disk.size && known.size) { log('INDEX sync skipped: the recordings folder looks empty'); return null; }
 
-  // details of the new files (read before changing the index)
   const toAdd = [];
   for (const [rel, f] of disk) {
     if (known.has(rel)) continue;
@@ -401,7 +393,6 @@ async function doSync(why) {
 }
 export const lastSync = () => (available ? Number(idx.getMeta('lastSync') || 0) : 0);
 
-// ---- jobs helpers ----
 export const recordingsToBackUp = () => (available ? idx.needBackup() : []);
 export const backedUp = (l) => idx.backedUp(l.relPath, l.bytes);
 export const resetBackups = () => available && idx.resetBackup();
@@ -432,7 +423,6 @@ export async function checkFolder(dir, { create = false } = {}) {
   }
 }
 
-// Windows drives (C:, E:…) with their size, to choose the 1 TB drive
 export async function listDrives() {
   const out = [];
   if (process.platform !== 'win32') return out;

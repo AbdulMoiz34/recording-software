@@ -50,19 +50,10 @@ export default function Icon({ name, size = 18, className = '' }) {
   );
 }
 
+// The academy's logo (public/): the Q tile for small places, the full logo for large ones
 export function Logo({ size = 36 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true">
-      <defs>
-        <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#34d399" />
-          <stop offset="1" stopColor="#0f766e" />
-        </linearGradient>
-      </defs>
-      <rect width="40" height="40" rx="11" fill="url(#lg)" />
-      <circle cx="20" cy="20" r="10" fill="none" stroke="#fff" strokeWidth="2.6" />
-      <circle cx="20" cy="20" r="4.2" fill="#fff" />
-      <circle cx="28.5" cy="11.5" r="2.6" fill="#ff8a7a" />
-    </svg>
-  );
+  return <img className="logo-tile" src="/lqa-icon.png" width={size} height={size} alt="" />;
+}
+export function LogoFull({ width = 260 }) {
+  return <img className="logo-full" src="/lqa-logo.png" width={width} alt="Learning Quran Academy" />;
 }

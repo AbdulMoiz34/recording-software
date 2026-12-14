@@ -6,7 +6,7 @@ import * as S from './settings.js';
 
 const [username, password] = process.argv.slice(2);
 const stop = (msg) => { console.log(msg); process.exit(1); };
-if (!S.get().configured) stop('Taleem Lens is not set up yet: open it and follow the setup.');
+if (!S.get().configured) stop('LQA Recorder is not set up yet: open it and follow the setup.');
 const problem = S.credentialsProblem(username, password);
 if (problem) stop(problem);
 

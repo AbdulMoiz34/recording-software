@@ -1,102 +1,78 @@
-# Handover — Taleem Lens 1.0
+# Handover — LQA Recorder
 
-Read this first. It explains what was built, the decisions behind it, what is tested and what is left.
-Technical details (commands, file layout, how recording works) are in [README.md](README.md).
+What was built, the decisions behind it, what is tested and what is left.
+Commands, file layout and how recording works are in [README.md](README.md).
 
----
+## 1. The need
 
-## 1. The request
+Learning Quran Academy teaches online: each teacher sits in an assigned **cabin** and gives **30-minute classes**, one student at a time. Parents sometimes complain; the admin must be able to **watch or listen to any class**.
 
-An **online Islamic academy** (Pakistan): each teacher sits in an assigned **cabin** and teaches students online, **30-minute classes**, one student at a time. Parents have complained; the admin wants to **watch or listen to what happened in any class**.
-
-- Teachers use **Chromebooks**, on the same Wi-Fi as the admin laptop: no app possible, so it runs **in Chrome**.
-- Each cabin always has the same teacher: recordings are organised **by cabin**, not by teacher. No subjects, classes or teacher accounts.
-- The **full screen**, the teacher's microphone and the computer's sound (**the student's voice** in the class app) are recorded. The teacher presses Start once; **Stop pauses**; a file is saved **every 30 minutes** (3 hours = 6 files).
-- The **admin laptop is the server**; recordings are stored on an external **1 TB drive**.
-- Recordings are saved every **30 minutes**, filed in this exact tree (the school's own spec):
+- Teachers use **Chromebooks** on the same Wi-Fi as the **admin laptop**, which is the server. Recordings go to an external **1 TB drive** plugged into it.
+- Each cabin always has the same teacher: recordings are filed **by cabin**. No subjects, classes or teacher accounts.
+- The teacher presses **Start** once; **Stop** pauses; a file is saved **every 30 minutes** (3 hours = 6 files).
+- Recordings are kept until an admin deletes them.
 
 ```
 EDUCATION_SERVER/
-├── recordings/Cabin_01/11-12-2026/09-00-04.webm      (cabin / DD-MM-YYYY / start time)
+├── recordings/Cabin_01/11-12-2026/09-00-04.webm   (cabin / DD-MM-YYYY / start time)
+├── trash/            deleted recordings, removed for good after 30 days
 ├── backups/
-└── system_logs/
+└── system_logs/      logs, index.db, drive-id, config_backup
 ```
 
-- Stack requested: **JavaScript + React**.
-- The school asked "local disk or cloud?" → answer: **local first** (see 2).
-
-## 2. Decisions already taken (please keep them)
+## 2. Decisions (please keep them)
 
 | Decision | Why |
 |---|---|
-| **The school configures everything itself.** No question is asked to the client before delivery. | Explicit requirement. A first-start **setup wizard** collects academy name, admin account, drive, academy code. Cabins need no set-up on the admin side: each Chromebook enters its cabin number + the academy code once. Everything is editable later in Settings. Any new feature must be configurable in the app, never hard-coded. |
-| **Local storage, not cloud.** | Unstable internet and load-shedding in Pakistan. 10 cabins × 6 h/day ≈ 9 GB/day in Class mode (5 fps): not realistic to upload. Cloud can come later for selected recordings only. |
-| **Pieces every 5 s, kept on the Chromebook (IndexedDB) until the server confirms.** | Power and Wi-Fi cuts are frequent. Tested: server down + tab closed during a recording → it is complete once the page is reopened. |
-| **HTTPS with a local certificate authority.** | Chrome only allows screen capture on HTTPS (or localhost). Each Chromebook installs `taleem-lens-ca.crt` once (or via Google Admin console). |
-| **Administration only on the admin laptop (localhost), with a password; Chromebooks get the recorder only.** | Teachers never see an admin page or sign-in; a stolen password or cookie is useless from another device. Admin signed out after 30 min idle, 12 h max; passwords ≥ 8 characters. |
-| **Chromebooks set up once with cabin number + academy code; admins sign in with username + password.** | No accounts to manage; one shared code stops other devices on the Wi-Fi. Code/passwords hashed (scrypt), lockout after 5 attempts. Only admins can watch videos. |
-| **Product name "Taleem Lens"** (fictional). | Do not rename it to the client's or the intermediary's name. |
-| **No emojis in the UI**, plain SVG icons. | Professional look. |
-| **Recording is always visible** (Chrome's sharing banner). | No hidden recording. Teachers and parents must be informed and give consent — the school's responsibility, mentioned in the admin guide. |
-| **VP8 video, 720p, 15 fps, ~1 Mbps** ("Economy" ≈ half). | Light enough for entry-level Chromebooks; ≈ 480 MB per hour in Standard. |
+| The academy configures everything itself: a setup wizard on first start, then Settings. | Nothing hard-coded for one academy. |
+| Local storage, not cloud. | Unstable internet and power cuts. 10 cabins × 6 h ≈ 8 GB a day in Class mode. |
+| Pieces every 5 s, kept on the Chromebook (IndexedDB) until the laptop confirms them. | Wi-Fi drops, power cuts and closed tabs lose nothing. |
+| HTTPS with a local certificate authority, installed once per Chromebook. | Chrome only allows screen capture on HTTPS. |
+| Administration only on the admin laptop itself, with a password. Chromebooks get the recorder only. | A password or cookie is useless from another device. |
+| Chromebooks join with cabin number + academy code. | No teacher accounts to manage. |
+| Class mode by default: 5 images/s, ≈ 134 MB per hour. Smooth: 15 images/s, ≈ 480 MB per hour. | Enough to see and hear a class; light for entry-level Chromebooks. |
+| Recording is always visible (Chrome's sharing banner). | No hidden recording; informing teachers and parents is the academy's responsibility. |
 
 ## 3. What is delivered
 
 | Item | Where |
 |---|---|
-| Installation package (Node.js included) | `npm run package` → `release/TaleemLens-1.0.0.zip` (~36 MB). Not in git. **Must be built on Windows** (it copies the local `node.exe` and uses PowerShell). |
-| Client guides (English, printable, also in the app → Help) | `docs/`: installation, Chromebook setup, teacher, administrator, troubleshooting |
-| Acceptance checklist + sign-off (to do with the client after the pilot) | `delivery/acceptance-checklist.html` |
+| Installation package (Windows Node.js included) | `npm run package` → `release/LQARecorder-<version>.zip`, built on any computer. Not in git. |
+| Guides (also in the app → Help) | `docs/`: installation, Chromebook setup, teacher, administrator, troubleshooting |
+| Acceptance checklist | `delivery/acceptance-checklist.html` |
 
-What `INSTALL.bat` does on the school's admin laptop: copies to `C:\TaleemLens`, registers the scheduled task **"Taleem Lens Server"** (SYSTEM, at startup, runs on battery, restarts on failure), firewall rule for TCP 4000/4443 on private/domain networks (offers to switch a Public Wi-Fi to Private), disables sleep and lid action, creates the "Taleem Lens" shortcut, starts the server and opens the setup wizard. Settings live in `C:\TaleemLens\data` and are kept on update; an hourly copy goes to `EDUCATION_SERVER\system_logs\config_backup`. `RESET-ADMIN.bat` recovers a lost admin password (run on the laptop itself).
+`INSTALL.bat` copies the program to `C:\LQARecorder`, registers the scheduled task **"LQA Recorder Server"** (SYSTEM, at startup, restarts on failure), opens TCP 4000/4443 on private networks, keeps the laptop and the USB drive awake, creates the "LQA Recorder" shortcut, starts the server and opens the setup. An earlier "Taleem Lens" install is replaced and its settings kept. Settings live in `C:\LQARecorder\data`; an hourly copy goes to `EDUCATION_SERVER\system_logs\config_backup`. `RESET-ADMIN.bat` recovers a lost admin password.
 
-## 4. Delivery procedure
+## 4. Delivery
 
-1. **Test the installer in Windows Sandbox** (Windows 11 Pro feature, disposable VM): unzip, `INSTALL.bat`, complete the wizard. Never test it on a dev PC (it changes Windows settings).
-2. Send the ZIP to the client (Drive/WeTransfer) with short instructions: plug the drive, school Wi-Fi, unzip, `INSTALL.bat`, follow the setup.
-3. **Remote installation session, ~1 h** (AnyDesk or screen share), with someone on site:
-   - install (5 min) → **they** do the setup wizard (5 min; they choose their own admin password and academy code);
-   - DHCP reservation for the admin laptop in the router (10 min; recommended, not blocking);
-   - one Chromebook together: certificate, bookmark, real 2-minute recording, watch it in the dashboard (15 min);
-   - restart the laptop: Taleem Lens must work without opening anything.
-4. **Pilot: 1–2 cabins for one week**, then all cabins (each Chromebook: certificate, bookmark, cabin number + academy code).
-5. **Acceptance**: go through `delivery/acceptance-checklist.html` together and sign.
+1. Install on the admin laptop: unzip, `INSTALL.bat`, follow the setup (academy, admin, drive, academy code).
+2. One Chromebook together: certificate, bookmark, cabin number + code, a 2-minute recording, watched in the dashboard.
+3. Restart the laptop: everything must come back by itself.
+4. Pilot with 1–2 cabins for a week, then all cabins.
+5. Go through `delivery/acceptance-checklist.html` and sign.
 
-Support: ask for a photo of the **System** page + `EDUCATION_SERVER\system_logs\server.log`, `client.log` and `C:\TaleemLens\data\server-console.log`. Never ask for `data\settings.json` or `data\certs` (security keys).
+Support: ask for a photo of the **System** page and the logs `EDUCATION_SERVER\system_logs\server.log`, `client.log` and `C:\LQARecorder\data\server-console.log`. Never ask for `data\settings.json` or `data\certs` (security keys).
 
 ## 5. Test status
 
 | Area | Status |
 |---|---|
-| API (setup, cabin set-up, recording, ordering/duplicates, power cut, drive unplugged, index rebuild, hide/delete, settings, backup, brute-force lock, path safety, network access) | **91 automated tests pass** (`npm test`), on the dev copy and on the packaged build (`npm test`, `TL_SERVER=…/release/…/app/server/index.js`) |
-| Setup wizard, Chromebook cabin set-up, recorder, dashboard (today by cabin, by cabin and date), settings, system pages | Tested in Chrome (Playwright screenshots) |
-| Power cut + tab closed during a recording → recording recovered | Tested with a simulated screen |
-| Real screen capture on a Windows PC | Tested by Gamaliel (works) |
-| Startup script, guides served, password recovery tool, packaged Node runtime | Tested from a copy of the package |
-| **`INSTALL.bat` on a real/clean Windows** | **Not tested yet** — syntax checked only. Do it in Windows Sandbox before sending. |
-| **Real Chromebook** (certificate import, system audio, performance) | **Not tested yet** — first real test during the remote installation / pilot. |
-| Several cabins recording at the same time | Designed for it, covered by the acceptance checklist, not load-tested |
+| API: setup, cabins, recording, duplicates and gaps, power cut, drive unplugged and back, index rebuild, hide/delete, trash, settings, backup, lockouts, path safety, network access | 98 automated tests pass (`npm test`), plus 12 unit tests |
+| Every screen, 161 recordings, unplugged drive | Checked in Chrome (Playwright) |
+| `INSTALL.bat` on the academy's Windows laptop | **Not done yet** |
+| Real Chromebook: certificate, the student's voice (system audio), 3-hour session | **Not done yet** |
 
 ## 6. Known risks on site
 
-1. **Certificate install on each Chromebook** — the most technical step for the school. Easy if Chromebooks are managed by a Google Admin console (push once). Otherwise do the first one together.
-2. **Admin laptop address changes** (no DHCP reservation) → bookmarks break. The certificate renews itself; the bookmark must be updated from the System page.
-3. **The admin laptop is a laptop**: someone may shut it down, unplug the drive, or drain the battery. Put a note on it; use a UPS.
-4. **Windows marks the Wi-Fi as Public** → Chromebooks can't connect. The installer asks to switch it.
-5. **Adoption**: teachers forgetting to press Start. Needs someone on site to follow up.
+1. Certificate install on each Chromebook: easy with a Google Admin console, otherwise do the first one together.
+2. The laptop's Wi-Fi address changes (no DHCP reservation): bookmarks break. Reserve the address in the router.
+3. The laptop is the server: keep it plugged in, on a UPS, with the drive connected.
+4. Teachers forgetting to press Start: someone on site follows up during the pilot.
 
-## 7. Suggested next steps (not started)
+## 7. Next steps (not started)
 
-By impact:
+1. **Go to a moment**: open a cabin's recording at a given time (for complaints).
+2. **Continuous playback**: the next 30-minute file starts by itself.
+3. **"Who did not record today"** on the dashboard.
 
-1. **Remove the certificate step**: a real domain (~10 $/year) + Let's Encrypt certificate (DNS-01) pointing to the laptop's LAN IP → Chromebooks only need a bookmark. Needs internet every ~60 days for renewal; some routers block private-IP DNS answers (DNS rebinding protection) → test during the pilot.
-2. **"Who did not record today"** report on the dashboard.
-3. **Alerts** on the admin screen when the drive is unplugged or the address changed.
-4. **Screenshots in the guides**, and 2–3 minute videos (teacher / Chromebook / admin).
-5. Later (phase 2): review tools — timestamped notes on a recording (for parents' complaints), per-cabin history; optional cloud copy of selected recordings.
-
-## 8. Contacts and roles
-
-- Client side: Isaac (school) — validated the demo.
-- Development so far: Gamaliel (Benin).
-- This repository: `mentorkidz1-stack/taleems`. The repository is **public** at the time of writing — consider making it private.
+Repository: `AbdulMoiz34/recording-software`.

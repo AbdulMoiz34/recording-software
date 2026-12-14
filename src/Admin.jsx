@@ -25,8 +25,7 @@ export default function Admin() {
   const query = useRef('');
   const asked = useRef(0);
 
-  // The filters and the page are sent to the server, which answers with that page only.
-  // A signed-out admin (session ended) goes back to the sign-in screen (api.js), no crash.
+  // The server answers with the filtered page only. A 401 sends the admin to the sign-in (api.js).
   async function load() {
     const mine = ++asked.current; // an older answer (other filter) arriving late is ignored
     try {
