@@ -37,7 +37,11 @@ export default function Admin() {
     try {
       const [s, r, l, d] = await Promise.all([get('/api/storage'), get('/api/recordings?' + query.current), get('/api/live'), get('/api/cabins/day')]);
       setStorage(s); setData(r); setLive(l); setDay(d); setOffline(false);
-    } catch (e) { if (e.status !== 401) setOffline(true); }
+    } catch (e) {
+      // 503 = the server answers but the drive is not there: say so, not "server not reachable"
+      if (e.status === 503) { setStorage((s) => ({ ...s, driveMissing: true })); setOffline(false); }
+      else if (e.status !== 401) setOffline(true);
+    }
   }
   useEffect(() => {
     const p = new URLSearchParams({ limit: PAGE, offset: page * PAGE, hidden: showHidden ? 'all' : 'visible' });
@@ -103,7 +107,7 @@ export default function Admin() {
         </div>
       </header>
 
-      {storage?.driveMissing && <div className="alert error"><Icon name="drive" />The recordings drive is not connected to this laptop. The cabins&apos; recordings wait on their Chromebooks until it is plugged in again.</div>}
+      {storage?.driveMissing && <div className="alert error"><Icon name="drive" /><span>The recordings drive is not connected. Taleem Lens is looking for <code>{storage.root}</code> and picks it up by itself a few seconds after it appears in File Explorer, even under another drive letter. Meanwhile the cabins&apos; recordings wait on their Chromebooks. If the recordings are now in another folder, choose it in Settings → Storage.</span></div>}
       {(storage?.indexing || data.indexing) && <div className="alert info"><Icon name="layers" />Building the list of recordings from the drive. It fills in by itself in a moment.</div>}
       {storage?.capacity && storage.freeOnDisk / storage.capacity < 0.1 && (
         <div className="alert error"><Icon name="drive" />The recordings drive is almost full ({mb(storage.freeOnDisk)} left). Delete old recordings, or plug in a bigger drive (Settings → Storage).</div>

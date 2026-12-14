@@ -241,8 +241,17 @@ try {
   startServer(); await waitUp();
   r = await cab3('POST', '/api/segments/power/chunks/2', null, chunk);
   ok(r.status === 503, 'started without the drive: server up, pieces wait (503)');
+  r = await admin('GET', '/api/storage');
+  ok(r.status === 200 && r.data.driveMissing === true && r.data.root === STORE, 'dashboard: drive missing, shows the folder it looks for');
+  fs.mkdirSync(STORE); fs.mkdirSync(path.join(STORE, 'system_logs')); fs.writeFileSync(path.join(STORE, 'system_logs', 'drive-id'), 'another-drive');
+  await new Promise((res) => setTimeout(res, 5600));
+  r = await admin('GET', '/api/storage');
+  ok(r.data.driveMissing === true, 'another drive with the same folder name is not used');
+  fs.rmSync(STORE, { recursive: true });
   fs.renameSync(STORE + '-unplugged', STORE);
-  await new Promise((res) => setTimeout(res, 5200));
+  await new Promise((res) => setTimeout(res, 5600));
+  r = await admin('GET', '/api/storage');
+  ok(r.status === 200 && r.data.driveMissing === false, 'drive plugged in later: the dashboard finds it by itself (no upload needed)');
   r = await cab3('POST', '/api/segments/power/chunks/2', null, chunk);
   ok(r.status === 200 && r.data.bytes === 150_000, 'drive plugged in later: recording continues where it stopped');
 

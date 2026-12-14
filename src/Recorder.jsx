@@ -268,7 +268,7 @@ export default function Recorder({ onStatus }) {
                 : <span className="badge idle">Ready</span>}
               {busy && (net.online
                 ? <span className="badge ok"><Icon name="wifi" size={14} />Synced with the academy laptop</span>
-                : <span className="badge warn"><Icon name="wifiOff" size={14} />Offline · {net.queued} waiting ({mb(net.pendingBytes)})</span>)}
+                : <span className="badge warn"><Icon name={net.waitReason === 'network' ? 'wifiOff' : 'drive'} size={14} />{net.waitReason === 'drive' ? 'Admin laptop: drive not connected' : net.waitReason === 'full' ? 'Admin laptop: drive full' : 'Offline'} · {net.queued} saved here, waiting ({mb(net.pendingBytes)})</span>)}
             </div>
           </div>
 

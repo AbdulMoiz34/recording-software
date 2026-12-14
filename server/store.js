@@ -3,6 +3,7 @@
 //                                 /09-00-04.json   its details (cabin, Chromebook id, pieces, duration)
 // The videos and their .json are the truth. system_logs/index.db (SQLite) indexes them, so the
 // dashboard never walks the whole drive; lost or damaged → rebuilt from the files.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -96,6 +97,20 @@ export const dateDir = (key) => key.split('-').reverse().join('-');
 const dateKeyOf = (dir) => dir.split('-').reverse().join('-');
 const localKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
+// The recordings folder carries an id (system_logs/drive-id). With it the same folder is found
+// again when Windows gives the USB drive another letter, and another drive is never used by mistake.
+const idFile = (root) => path.join(root, 'system_logs', 'drive-id');
+const readId = (root) => { try { return fs.readFileSync(idFile(root), 'utf8').trim(); } catch { return null; } };
+function findMoved(root) {
+  const id = S.get().storageId;
+  if (process.platform !== 'win32' || !id || !/^[A-Za-z]:\\/.test(root)) return null;
+  for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
+    const other = letter + root.slice(1);
+    if (other.toUpperCase() !== root.toUpperCase() && readId(other) === id) return other;
+  }
+  return null;
+}
+
 export function useStorage(root) {
   idx.close();
   P = paths(root);
@@ -104,8 +119,19 @@ export function useStorage(root) {
   try {
     // The recordings folder must already exist (made by the setup or the Storage settings).
     // Never re-create it: with the drive unplugged that would quietly record onto another disk.
-    if (!fs.existsSync(P.root)) throw Object.assign(new Error('folder not found'), { code: 'ENOENT' });
+    // (Another drive may now have the old letter: its folder has another id and is not used.)
+    const id = S.get().storageId;
+    const ours = (r) => fs.existsSync(r) && (!id || !readId(r) || readId(r) === id);
+    if (!ours(P.root)) {
+      const moved = findMoved(P.root);
+      if (!moved) throw Object.assign(new Error(fs.existsSync(P.root) ? 'this folder belongs to another drive' : 'folder not found'), { code: fs.existsSync(P.root) ? 'OTHER_DRIVE' : 'ENOENT' });
+      log(`RECORDINGS DRIVE found at ${moved} (was ${P.root}): Windows gave the drive another letter.`);
+      S.update((s) => { s.storagePath = moved; });
+      P = paths(moved);
+    }
     for (const d of [P.rec, P.backups, P.logs]) fs.mkdirSync(d, { recursive: true });
+    if (!readId(P.root)) fs.writeFileSync(idFile(P.root), id || crypto.randomUUID());
+    if (!id) S.update((s) => { s.storageId = readId(P.root); });
   } catch (e) {
     log(`RECORDINGS DRIVE NOT AVAILABLE (${P.root}): ${e.code || e.message}. Pieces wait on the Chromebooks until it is back.`);
     return;
@@ -122,8 +148,22 @@ export function useStorage(root) {
 
 // The drive was missing: try again (at most every 5 s) when a request needs it
 export function retryStorage() {
-  if (!available && Date.now() - lastTry > 5000) useStorage(S.get().storagePath);
+  if (!available && Date.now() - lastTry >= 4000) useStorage(S.get().storagePath);
   return available;
+}
+// Every 5 s, without waiting for a cabin to send something: the drive plugged in after the
+// laptop started (Windows starts Taleem Lens before USB drives are ready), or unplugged.
+export function watchDrive() {
+  if (!S.get().configured) return;
+  if (available) checkDrive(); else retryStorage();
+}
+// The index stopped answering (drive unplugged and plugged back quickly): close it, so the
+// next check opens it again with fresh file handles.
+export function dropStorage(why) {
+  if (!available) return;
+  available = false;
+  idx.close();
+  log(`RECORDINGS DRIVE ${why} (${P.root}): opened again as soon as it answers.`);
 }
 // A file operation failed: if the drive is gone, close the index until it is back
 export function checkDrive() {

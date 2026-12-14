@@ -307,7 +307,7 @@ app.put('/api/settings/storage', needAdmin, async (req, res) => {
   const check = await st.checkFolder(target, { create: true });
   if (!check.ok) return err(res, 400, check.error);
   const before = st.P.root;
-  S.update((s) => { s.storagePath = path.resolve(target); });
+  S.update((s) => { s.storagePath = path.resolve(target); s.storageId = null; }); // the new folder's own id is used
   st.useStorage(S.get().storagePath);
   st.log(`STORAGE changed from ${before} to ${st.P.root} by ${req.admin.username}`);
   res.json(S.publicSettings());
@@ -420,7 +420,7 @@ app.use((e, req, res, _next) => {
   const sqlite = e.code === 'ERR_SQLITE_ERROR' ? e.errcode & 0xff : 0; // SQLite primary result code
   if (sqlite === 13) { st.log(`DRIVE FULL (index) ${req.method} ${req.path}`); return err(res, 507, 'The recordings drive is full. Your recording is kept on this device.'); }
   if (DRIVE_ERRORS.has(e.code) || sqlite === 10 || sqlite === 14) { // 10 I/O error, 14 cannot open
-    st.checkDrive();
+    if (sqlite || ['EIO', 'ENODEV', 'ENXIO'].includes(e.code)) st.dropStorage('stopped answering'); else st.checkDrive();
     st.log(`STORAGE ERROR ${req.method} ${req.path}: ${e.code} ${e.message}`);
     return err(res, 503, 'The recordings drive is not available. Your recording is kept on this device.');
   }
@@ -471,3 +471,4 @@ setInterval(() => {
 }, 60_000);
 
 jobs.startJobs();
+setInterval(() => st.watchDrive(), 5000);

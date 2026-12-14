@@ -38,6 +38,7 @@ export class Uploader {
     this.failures = 0;
     this.stopped = false;
     this.storageError = false;
+    this.waitReason = ''; // why pieces wait: network | drive (admin laptop's drive missing) | full
     this.onChange = onChange;
     this.dbReady = openDb();
   }
@@ -83,7 +84,7 @@ export class Uploader {
   pendingBytes() { return this.q.reduce((a, o) => a + (o.blob?.size || 0), 0); }
   emit() {
     if (this.stopped) return;
-    this.onChange?.({ queued: this.q.length, pendingBytes: this.pendingBytes(), online: this.online, uploaded: this.uploaded, authLost: this.authLost, lastError: this.lastError, storageError: this.storageError });
+    this.onChange?.({ queued: this.q.length, pendingBytes: this.pendingBytes(), online: this.online, uploaded: this.uploaded, authLost: this.authLost, lastError: this.lastError, storageError: this.storageError, waitReason: this.waitReason });
   }
   async idle(maxMs = 20000) {
     const end = Date.now() + maxMs;
@@ -104,6 +105,7 @@ export class Uploader {
         this.online = true;
         this.authLost = false;
         this.lastError = '';
+        this.waitReason = '';
         this.failures = 0;
         this.emit();
       } catch (e) {
@@ -113,6 +115,7 @@ export class Uploader {
         const cur = this.current;
         if (e.status === 401 && cur && op.cabin === cur.cabin && op.auth !== cur.token) { op.auth = cur.token; this.failures = 0; continue; }
         this.lastError = e.message;
+        this.waitReason = e.status === 503 ? 'drive' : e.status === 507 ? 'full' : 'network';
         this.failures += 1;
         this.emit();
         await sleep(Math.min(30000, 2000 * 2 ** Math.min(4, this.failures - 1)));
