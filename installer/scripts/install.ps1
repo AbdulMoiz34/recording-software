@@ -1,4 +1,4 @@
-# Taleem Lens installer ??? run through INSTALL.bat (as administrator).
+# Taleem Lens installer - run through INSTALL.bat (as administrator).
 # Installs or updates Taleem Lens in C:\TaleemLens. Settings (data\) and recordings are never touched.
 param([string]$Source = (Split-Path -Parent $PSScriptRoot))
 
@@ -98,8 +98,15 @@ try {
   powercfg /change hibernate-timeout-dc 0 | Out-Null
   powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0 | Out-Null
   powercfg /setdcvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0 | Out-Null
+  # The recordings drive must never be switched off: no disk sleep, no USB power saving
+  # (Windows otherwise cuts power to an idle USB drive, and it looks unplugged for a moment).
+  powercfg /change disk-timeout-ac 0 | Out-Null
+  powercfg /change disk-timeout-dc 0 | Out-Null
+  $usb = '2a737441-1930-4402-8d77-b2bebba308a3'; $suspend = '48e6b7a6-50f5-4782-a5d4-53bb8f07e226'
+  powercfg /setacvalueindex SCHEME_CURRENT $usb $suspend 0 | Out-Null
+  powercfg /setdcvalueindex SCHEME_CURRENT $usb $suspend 0 | Out-Null
   powercfg /setactive SCHEME_CURRENT | Out-Null
-  Ok 'Sleep disabled; closing the lid does nothing.'
+  Ok 'Sleep disabled; closing the lid does nothing; the USB drive stays powered.'
 
   # 6. Shortcuts for everyone on this laptop
   Step 'Creating the Taleem Lens shortcuts'

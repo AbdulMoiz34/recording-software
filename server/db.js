@@ -1,5 +1,5 @@
 // The recordings index: system_logs/index.db (SQLite, built into Node.js) on the recordings drive.
-// It is an INDEX of the files, not the truth: the videos and their lesson_NNN.json details are.
+// It is an INDEX of the files, not the truth: the videos and their .json details are.
 // Lost or damaged → rebuilt from the files (store.js: syncIndex). Only this server opens it.
 import fs from 'node:fs';
 
@@ -64,8 +64,7 @@ function connect(file) {
   if (check !== 'ok') { d.close(); throw new Error('integrity check: ' + check); }
   const v = d.prepare("SELECT name FROM sqlite_master WHERE name = 'meta'").get()
     ? d.prepare("SELECT value FROM meta WHERE key = 'version'").get()?.value : null;
-  if (v && v !== VERSION) d.exec('DROP TABLE IF EXISTS lessons; DROP TABLE IF EXISTS recordings; DELETE FROM meta;'); // older layout: rebuilt from the files
-  d.exec('DROP TABLE IF EXISTS lessons;');
+  if (v && v !== VERSION) d.exec('DROP TABLE IF EXISTS recordings; DELETE FROM meta;'); // older layout: rebuilt from the files
   d.exec(SCHEMA);
   return d;
 }
@@ -82,8 +81,8 @@ export function open(file, log = () => {}) {
     fresh = true;
     db = connect(file);
   }
-  if (getMeta('version') == null) fresh = true; // created but never filled (power cut during the first build)
   prepare();
+  if (getMeta('version') == null) fresh = true; // created but never filled (power cut during the first build)
   return fresh;
 }
 
@@ -114,7 +113,7 @@ function prepare() {
   };
 }
 
-export const getMeta = (key) => (q ? q.getMeta : db.prepare('SELECT value FROM meta WHERE key = ?')).get(key)?.value ?? null;
+export const getMeta = (key) => q.getMeta.get(key)?.value ?? null;
 export const setMeta = (key, value) => q.setMeta.run(key, String(value));
 export const markBuilt = () => setMeta('version', VERSION);
 
@@ -164,12 +163,11 @@ export function list(filter = {}, limit = 50, offset = 0) {
   return { items, total, hiddenCount };
 }
 
-// Choices for the filters: every cabin, and the days that have recordings (for that cabin)
+// Choices for the filters: every cabin, and every day that has recordings (for that cabin)
 export function facets(cabin = '') {
+  const w = where({ cabin, hidden: 'all' });
   const cabins = db.prepare(`SELECT DISTINCT cabin v FROM recordings WHERE ${LISTED} ORDER BY v`).all().map((r) => r.v);
-  const dates = (cabin
-    ? db.prepare(`SELECT DISTINCT date_key v FROM recordings WHERE ${LISTED} AND cabin = ? ORDER BY v DESC LIMIT 400`).all(cabin)
-    : db.prepare(`SELECT DISTINCT date_key v FROM recordings WHERE ${LISTED} ORDER BY v DESC LIMIT 400`).all()).map((r) => r.v);
+  const dates = db.prepare(`SELECT DISTINCT date_key v FROM recordings ${w.sql} ORDER BY v DESC`).all(...w.p).map((r) => r.v);
   return { cabins, dates };
 }
 

@@ -160,7 +160,11 @@ try {
   r = await cab3('POST', '/api/segments', { segmentId: 's1b', startedAt: t0 });
   ok(r.data.path === s1Path.replace(/\.webm$/, '_2.webm'), 'two files started in the same second: _2');
   await cab3('POST', '/api/segments/s1b/chunks/0', null, chunk);
+  r = await cab3('POST', '/api/segments/s1b/chunks/5', null, chunk);
+  ok(r.status === 200 && r.data.orphaned && fs.existsSync(path.join(LOGS, 'orphan_pieces', 's1b', '000005.piece')) && fs.statSync(file(r.data.path || s1Path.replace(/\.webm$/, '_2.webm.part'))).size === 50_000,
+    'a piece after a missing one is kept aside (the queue never blocks), the file is not damaged');
   await cab3('POST', '/api/segments/s1b/finish', { durationSec: 5 });
+  ok(fs.readFileSync(path.join(STORE, 'system_logs', 'drive-id'), 'utf8').length > 10, 'the recordings folder carries its id (found again under another drive letter)');
 
   console.log('Dashboard');
   r = await cab3('GET', '/api/recordings');
@@ -247,6 +251,7 @@ try {
   await new Promise((res) => setTimeout(res, 5600));
   r = await admin('GET', '/api/storage');
   ok(r.data.driveMissing === true, 'another drive with the same folder name is not used');
+  ok((out.match(/RECORDINGS DRIVE NOT AVAILABLE/g) || []).length <= 3, 'a missing drive is logged when it changes, not every 5 seconds');
   fs.rmSync(STORE, { recursive: true });
   fs.renameSync(STORE + '-unplugged', STORE);
   await new Promise((res) => setTimeout(res, 5600));
@@ -363,7 +368,9 @@ try {
   ok((await bf('POST', '/api/cabin/join', { cabin: '9', code: '7391' })).status === 429, 'academy code locked after 5 wrong tries from a device');
 
   r = await admin('POST', '/api/recordings/delete', { path: s1Path });
-  ok(r.status === 200 && fs.existsSync(path.join(STORE, 'trash', s1Path.replace(/^recordings\//, ''))), 'delete moves to the trash folder');
+  const trashed = path.join(STORE, 'trash', s1Path.replace(/^recordings\//, ''));
+  ok(r.status === 200 && fs.existsSync(trashed), 'delete moves to the trash folder');
+  ok(Date.now() - fs.statSync(trashed).mtimeMs < 60_000, 'the trashed file is dated now: kept 30 days from the delete, on every drive type');
 
   console.log('Damaged settings');
   const SETTINGS = path.join(TMP, 'data', 'settings.json');

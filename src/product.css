@@ -144,3 +144,4 @@ code.fp { display: block; margin: 6px 0; word-break: break-all; font-size: 12px;
 .rec-bar .help-link { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 10px; color: #fff; border: 1px solid rgba(255,255,255,.25); text-decoration: none; font-size: 14px; }
 .rec-bar .help-link:hover { background: rgba(255,255,255,.08); }
 .top-notice { max-width: 420px; margin: 24px auto -8px; }
+.top-notice .alert { margin: 0; }

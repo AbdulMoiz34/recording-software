@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import Icon, { Logo } from './icons.jsx';
+import { Alert, Splash } from './components.jsx';
 import Recorder from './Recorder.jsx';
 import Admin from './Admin.jsx';
 import Setup from './Setup.jsx';
@@ -7,16 +8,15 @@ import Settings from './Settings.jsx';
 import System from './System.jsx';
 import { AdminLogin } from './Login.jsx';
 import { get, post } from './api.js';
-import { initials, tone } from './ui.js';
+import { APP_NAME, initials, tone } from './format.js';
 
-export const APP_NAME = 'Taleem Lens';
 const IDLE_MS = 30 * 60_000; // administrator signed out after 30 minutes without use
 
 const ADMIN_DOCS = [
   { file: 'admin-guide.html', title: 'Administrator guide', text: 'Watch recordings by cabin and date, academy code, storage, backups.', icon: 'grid', who: 'Admin' },
   { file: 'chromebook-setup.html', title: 'Chromebook setup', text: 'Certificate, bookmark, cabin number: once per Chromebook.', icon: 'laptop', who: 'IT / admin' },
   { file: 'teacher-guide.html', title: 'Teacher guide', text: 'Start and stop the recording of the classes.', icon: 'video', who: 'Teachers' },
-  { file: 'installation-guide.html', title: 'Installation guide', text: 'Install Taleem Lens on the admin laptop.', icon: 'server', who: 'IT' },
+  { file: 'installation-guide.html', title: 'Installation guide', text: 'Install the server on the admin laptop.', icon: 'server', who: 'IT' },
   { file: 'troubleshooting.html', title: 'Troubleshooting', text: 'The most common problems and how to fix them.', icon: 'help', who: 'Everyone' },
 ];
 
@@ -26,24 +26,18 @@ const ADMIN_DOCS = [
 //     sign-in exists there, and the server refuses every admin request from them anyway.
 export default function App() {
   const [status, setStatus] = useState(null);
-  const [server, setServer] = useState(null);
+  const [server, setServer] = useState(null); // reachable? (the chip in the corner)
 
-  async function boot() {
-    try { const s = await get('/api/status'); setStatus(s); setServer(true); } catch { setServer(false); setTimeout(boot, 3000); }
-  }
-  useEffect(() => { boot(); }, []);
-  useEffect(() => {
-    const ping = () => fetch('/api/status').then((r) => setServer(r.ok)).catch(() => setServer(false));
-    const t = setInterval(ping, 5000);
-    return () => clearInterval(t);
-  }, []);
+  // /api/status now and every 5 s: who this device is, and whether the server answers
+  const check = () => get('/api/status').then((s) => { setStatus(s); setServer(true); }).catch(() => setServer(false));
+  useEffect(() => { check(); const t = setInterval(check, 5000); return () => clearInterval(t); }, []);
 
-  if (status === null) return <div className="boot"><Logo size={48} /><p>{server === false ? 'Waiting for the Taleem Lens server…' : 'Loading…'}</p></div>;
+  if (status === null) return <Splash>{server === false ? `Waiting for the ${APP_NAME} server…` : 'Loading…'}</Splash>;
   if (!status.admin) {
-    if (!status.configured) return <div className="boot"><Logo size={48} /><p>Taleem Lens is being set up on the admin laptop. Try again in a few minutes.</p></div>;
+    if (!status.configured) return <Splash>{APP_NAME} is not set up yet. Finish the setup on the admin laptop (the {APP_NAME} shortcut on its desktop), then reload this page.</Splash>;
     return <RecorderApp status={status} server={server} />;
   }
-  if (!status.configured) return <Setup onDone={() => { location.hash = '#/admin'; boot(); }} />;
+  if (!status.configured) return <Setup onDone={() => { location.hash = '#/admin'; check(); }} />;
   return <AdminApp status={status} server={server} />;
 }
 
@@ -107,11 +101,11 @@ function AdminApp({ status, server }) {
     { id: 'system', label: 'System', icon: 'server' },
     { id: 'help', label: 'Help', icon: 'help' },
   ];
-  if (admin === undefined) return <div className="boot"><Logo size={48} /><p>Loading…</p></div>;
+  if (admin === undefined) return <Splash>Loading…</Splash>;
   if (!admin) {
     return (
       <>
-        {notice && <div className="alert info top-notice"><Icon name="shield" />{notice}</div>}
+        {notice && <div className="top-notice"><Alert kind="info" icon="shield">{notice}</Alert></div>}
         <AdminLogin schoolName={status.schoolName} onSignedIn={(a) => { setNotice(''); setAdmin(a); }} />
       </>
     );

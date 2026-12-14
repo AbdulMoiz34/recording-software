@@ -3,17 +3,17 @@ export class ApiError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
 
-export async function api(method, url, body) {
+export async function api(method, url, body, headers = {}) {
   let r;
   try {
     r = await fetch(url, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : {},
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined,
       credentials: 'same-origin',
     });
   } catch {
-    throw new ApiError('Cannot reach the school server. Check the Wi-Fi and that the admin laptop is on.', 0);
+    throw new ApiError('Cannot reach the academy server. Check the Wi-Fi and that the admin laptop is on.', 0);
   }
   let data = null;
   try { data = await r.json(); } catch { /* empty body */ }

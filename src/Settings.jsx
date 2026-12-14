@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import Icon from './icons.jsx';
 import { get, post, put, del } from './api.js';
-import { mb } from './format.js';
-import { initials, tone } from './ui.js';
-import { DriveCard, Modal, Spinner } from './components.jsx';
+import { BYTES_PER_HOUR, initials, mb, tone } from './format.js';
+import { Alert, DrivePicker, Modal, Spinner, useAction, useToast } from './components.jsx';
 
 const TABS = [
   { id: 'academy', label: 'Academy & recording', icon: 'video' },
@@ -15,15 +14,14 @@ const TABS = [
 export default function Settings({ me }) {
   const [tab, setTab] = useState(() => { try { const t = sessionStorage.getItem('tl-settings-tab'); return TABS.some((x) => x.id === t) ? t : 'academy'; } catch { return 'academy'; } });
   const [s, setS] = useState(null);
-  const [toast, setToast] = useState('');
+  const [notify, toast] = useToast();
   const reload = () => get('/api/settings').then(setS);
   useEffect(() => { reload(); }, []);
   useEffect(() => { try { sessionStorage.setItem('tl-settings-tab', tab); } catch {} }, [tab]);
-  const notify = (t) => { setToast(t); setTimeout(() => setToast(''), 3500); };
 
   return (
     <div className="page">
-      <header className="page-head"><div><span className="crumb">Admin</span><h1>Settings</h1><p>Everything about your academy&apos;s Taleem Lens. Changes apply at once.</p></div></header>
+      <header className="page-head"><div><span className="crumb">Admin</span><h1>Settings</h1><p>Changes apply at once.</p></div></header>
       <div className="settings">
         <nav className="settings-nav">
           {TABS.map((t) => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}><Icon name={t.icon} size={17} />{t.label}</button>)}
@@ -39,25 +37,15 @@ export default function Settings({ me }) {
           )}
         </div>
       </div>
-      {toast && <div className="toast"><Icon name="checkCircle" size={17} /><span>{toast}</span></div>}
+      {toast}
     </div>
   );
 }
 
-function useAction(notify) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const run = async (fn, okMsg) => {
-    setBusy(true); setError('');
-    try { const r = await fn(); if (okMsg) notify(okMsg); return r; } catch (e) { setError(e.message); return null; } finally { setBusy(false); }
-  };
-  return { busy, error, setError, run };
-}
-
 // ---------------------------------------------------------------- academy & recording
 const QUALITIES = [
-  { id: 'class', label: 'Class mode', sub: 'recommended · 5 images/s', bph: 135e6 },
-  { id: 'smooth', label: 'Smooth', sub: '15 images/s · 4× the space', bph: 480e6 },
+  { id: 'class', label: 'Class mode', sub: 'recommended · 5 images/s', bph: BYTES_PER_HOUR.class },
+  { id: 'smooth', label: 'Smooth', sub: '15 images/s · 4× the space', bph: BYTES_PER_HOUR.smooth },
 ];
 function Academy({ s, reload, notify }) {
   const { busy, error, run } = useAction(notify);
@@ -74,7 +62,7 @@ function Academy({ s, reload, notify }) {
       ))}</div>
       <p className="hint"><Icon name="drive" size={15} />About <b>{mb(q.bph)}</b> per hour · a 1 TB drive holds about <b>{Math.round(1e12 / q.bph).toLocaleString()} hours</b>. Class mode is enough to see and hear a video class.</p>
       <p className="muted small">A new file is saved every 30 minutes. Recordings are kept until you delete them.</p>
-      {error && <div className="alert error"><Icon name="x" />{error}</div>}
+      {error && <Alert>{error}</Alert>}
       <div className="form-foot"><button className="btn primary" disabled={!changed || busy} onClick={() => run(() => put('/api/settings/general', f), 'Saved').then(reload)}>Save changes</button></div>
     </section>
   );
@@ -94,7 +82,7 @@ function AcademyCode({ notify }) {
         <input type="checkbox" checked={disconnect} onChange={(e) => setDisconnect(e.target.checked)} />
         <span><b>Every Chromebook must enter the new code</b><small>Only if the old code was given to someone who should not have it. Otherwise Chromebooks already set up keep working.</small></span>
       </label>
-      {error && <div className="alert error"><Icon name="x" />{error}</div>}
+      {error && <Alert>{error}</Alert>}
       <div className="form-foot"><button className="btn primary" disabled={busy || code.trim().length < 4}
         onClick={async () => { if (await run(() => put('/api/settings/academy-code', { code: code.trim(), disconnect }), 'New academy code saved')) { setCode(''); setDisconnect(false); } }}>Save the new code</button></div>
     </section>
@@ -117,10 +105,10 @@ function Storage({ s, reload, notify }) {
     <>
       <section className="card form-card">
         <h3 className="card-title">Recordings folder</h3>
-        <div className="drives">{drives.map((d) => <DriveCard key={d.path} d={d} selected={path.toUpperCase().startsWith(d.path.toUpperCase())} onClick={() => setPath(d.path + 'EDUCATION_SERVER')} />)}</div>
+        <DrivePicker drives={drives} value={path} folder="EDUCATION_SERVER" onPick={setPath} />
         <label className="lbl">Folder<input value={path} onChange={(e) => { setPath(e.target.value); setError(''); }} spellCheck={false} /></label>
         <p className="muted small">New recordings go to the new folder. Recordings already saved stay where they are: move the old <code>recordings</code> folder with File Explorer if you want them in the new place.</p>
-        {error && <div className="alert error"><Icon name="x" />{error}</div>}
+        {error && <Alert>{error}</Alert>}
         <div className="form-foot"><button className="btn primary" disabled={busy || path === s.storagePath} onClick={() => run(() => put('/api/settings/storage', { path }), 'Recordings folder changed').then(reload)}>Use this folder</button></div>
       </section>
 
@@ -133,8 +121,8 @@ function Storage({ s, reload, notify }) {
         </label>
         {bk.enabled && (
           <>
-            <div className="drives">{drives.filter((d) => !s.storagePath.toUpperCase().startsWith(d.path.toUpperCase())).map((d) => <DriveCard key={d.path} d={d} selected={bk.path.toUpperCase().startsWith(d.path.toUpperCase())} onClick={() => setBk({ ...bk, path: d.path + 'TALEEM_BACKUP' })} />)}</div>
-            <label className="lbl">Backup folder<input value={bk.path} onChange={(e) => setBk({ ...bk, path: e.target.value })} spellCheck={false} placeholder="e.g. F:\TALEEM_BACKUP" /></label>
+            <DrivePicker drives={drives} value={bk.path} folder="EDUCATION_BACKUP" exclude={s.storagePath} onPick={(p) => setBk({ ...bk, path: p })} />
+            <label className="lbl">Backup folder<input value={bk.path} onChange={(e) => setBk({ ...bk, path: e.target.value })} spellCheck={false} placeholder="e.g. F:\EDUCATION_BACKUP" /></label>
           </>
         )}
         {b && s.backup.enabled && (
@@ -160,7 +148,7 @@ function Admins({ s, me, reload, notify }) {
       <div className="card-head"><h3 className="card-title">Administrators <span className="count">{s.admins.length}</span></h3>
         <button className="btn primary" onClick={() => setAdd({ name: '', username: '', password: '' })}><Icon name="plus" size={16} />Add administrator</button></div>
       <p className="muted small">Administrators watch the recordings and change the settings. Teachers never see this part.</p>
-      {error && <div className="alert error"><Icon name="x" />{error}</div>}
+      {error && <Alert>{error}</Alert>}
       <ul className="people">
         {s.admins.map((a) => (
           <li key={a.id}>
@@ -179,7 +167,7 @@ function Admins({ s, me, reload, notify }) {
           <label className="lbl">Full name<input autoFocus value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} /></label>
           <label className="lbl">Username<input value={add.username} onChange={(e) => setAdd({ ...add, username: e.target.value })} autoComplete="off" /></label>
           <label className="lbl">Password<input type="password" value={add.password} onChange={(e) => setAdd({ ...add, password: e.target.value })} autoComplete="new-password" placeholder="at least 8 characters" /></label>
-          {error && <div className="alert error"><Icon name="x" />{error}</div>}
+          {error && <Alert>{error}</Alert>}
           <div className="modal-actions"><button className="btn ghost" onClick={() => setAdd(null)}>Cancel</button>
             <button className="btn primary" disabled={busy} onClick={async () => { if (await run(() => post('/api/admins', add), 'Administrator added')) { setAdd(null); reload(); } }}>Create</button></div>
         </Modal>
@@ -188,7 +176,7 @@ function Admins({ s, me, reload, notify }) {
         <Modal onClose={() => setPw(null)}>
           <h2>New password for {pw.name}</h2>
           <label className="lbl">Password<input autoFocus type="password" value={pw.password} onChange={(e) => setPw({ ...pw, password: e.target.value })} autoComplete="new-password" placeholder="at least 8 characters" /></label>
-          {error && <div className="alert error"><Icon name="x" />{error}</div>}
+          {error && <Alert>{error}</Alert>}
           <div className="modal-actions"><button className="btn ghost" onClick={() => setPw(null)}>Cancel</button>
             <button className="btn primary" disabled={busy} onClick={async () => { if (await run(() => put(`/api/admins/${pw.id}/password`, { password: pw.password }), 'Password changed')) setPw(null); }}>Save</button></div>
         </Modal>

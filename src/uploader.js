@@ -62,15 +62,17 @@ export class Uploader {
     return rows.length;
   }
 
-  async push(op) {
-    const db = await this.dbReady;
+  // Queued at once (so idle() and Stop see it), saved on the device in the background.
+  push(op) {
     const { onDone, ...stored } = op;
-    op.key = await tx(db, 'readwrite', (s) => s.add(stored));
-    // not saved on the device (storage full or blocked): it is only in memory until sent
-    if (op.key == null) this.storageError = true;
+    op.saved = this.dbReady.then((db) => tx(db, 'readwrite', (s) => s.add(stored))).then((key) => {
+      if (key == null) { this.storageError = true; this.emit(); } // storage full or blocked: only in memory until sent
+      return key;
+    });
     this.q.push(op);
     this.emit();
     this.pump();
+    return op.saved;
   }
 
   // This Chromebook's current cabin and token: a piece refused because its token is from before
@@ -100,7 +102,8 @@ export class Uploader {
       try {
         await this.send(op);
         this.q.shift();
-        if (op.key != null) { const db = await this.dbReady; await tx(db, 'readwrite', (s) => s.delete(op.key)); }
+        const key = op.key ?? (await op.saved); // restored pieces already have their key
+        if (key != null) { const db = await this.dbReady; await tx(db, 'readwrite', (s) => s.delete(key)); }
         if (op.blob) this.uploaded += op.blob.size;
         this.online = true;
         this.authLost = false;
