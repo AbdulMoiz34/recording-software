@@ -247,6 +247,8 @@ try {
   ok(r.status === 503, 'started without the drive: server up, pieces wait (503)');
   r = await admin('GET', '/api/storage');
   ok(r.status === 200 && r.data.driveMissing === true && r.data.root === STORE, 'dashboard: drive missing, shows the folder it looks for');
+  r = await admin('POST', '/api/recordings/delete', { path: 'recordings/Cabin_03/x.webm' });
+  ok(r.status === 503, 'delete and hide wait for the drive and its index (no half-done delete)');
   fs.mkdirSync(STORE); fs.mkdirSync(path.join(STORE, 'system_logs')); fs.writeFileSync(path.join(STORE, 'system_logs', 'drive-id'), 'another-drive');
   await new Promise((res) => setTimeout(res, 5600));
   r = await admin('GET', '/api/storage');

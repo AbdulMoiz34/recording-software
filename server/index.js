@@ -235,7 +235,7 @@ app.get('/api/storage', needAdmin, async (_req, res) => {
   });
 });
 
-app.post('/api/recordings/hide', needAdmin, async (req, res) => {
+app.post('/api/recordings/hide', needAdmin, needStorage, async (req, res) => {
   const abs = st.resolveRecording(req.body?.path);
   if (!abs) return err(res, 404, 'not found');
   const hide = req.body?.hidden !== false;
@@ -244,7 +244,7 @@ app.post('/api/recordings/hide', needAdmin, async (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/recordings/delete', needAdmin, async (req, res) => {
+app.post('/api/recordings/delete', needAdmin, needStorage, async (req, res) => {
   const abs = st.resolveRecording(req.body?.path);
   if (!abs) return err(res, 404, 'not found');
   if (st.liveRecordings().some((l) => st.partPath(l) === abs)) return err(res, 409, 'This file is being recorded right now.');
