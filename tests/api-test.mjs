@@ -296,13 +296,46 @@ try {
   ok(r.data.items.filter((x) => x.hidden).length === hiddenBefore, 'hidden recordings kept (from their details)');
   r = await cab3('POST', '/api/segments/late/chunks/3', null, chunk);
   ok(r.status === 200 && !r.data.orphaned, 'closed file rebuilt from its details still takes late pieces');
+
+  // C1: an index rebuild WHILE a class is still recording must not drop the rest of the class
+  r = await cab3('POST', '/api/segments', { segmentId: 'live-rebuild', startedAt: Date.now() - 20e3 });
+  const lrPath = r.data.path;
+  await cab3('POST', '/api/segments/live-rebuild/chunks/0', null, chunk);
+  await cab3('POST', '/api/segments/live-rebuild/chunks/1', null, chunk);
+  ok(fs.statSync(file(lrPath + '.part')).size === 100_000, 'C1: 2 pieces of the live class are on disk before the rebuild');
+  await kill();
+  for (const f of fs.readdirSync(LOGS)) if (f.startsWith('index.db')) fs.rmSync(path.join(LOGS, f));
+  startServer(); await waitUp(); await waitIndexed();
+  r = await cab3('POST', '/api/segments/live-rebuild/chunks/2', null, chunk);
+  ok(r.status === 200 && !r.data.orphaned && r.data.bytes === 150_000, 'C1: index rebuilt mid-class — the Chromebook keeps writing to the same file (not orphaned)');
+  ok(fs.statSync(file(lrPath + '.part')).size === 150_000, 'C1: the live file grew with the piece sent after the rebuild');
+  r = await cab3('POST', '/api/segments/live-rebuild/finish', { durationSec: 20 });
+  ok(fs.existsSync(file(lrPath)) && fs.statSync(file(lrPath)).size === 150_000, 'C1: the class is saved whole (all 3 pieces) after a mid-class rebuild');
+
+  // C2: if the index write fails after the bytes are on disk, the piece is not duplicated on resend
+  r = await cab3('POST', '/api/segments', { segmentId: 'idx-fail', startedAt: Date.now() - 10e3 });
+  const ifPath = r.data.path;
+  await cab3('POST', '/api/segments/idx-fail/chunks/0', null, chunk);
+  ok(fs.statSync(file(ifPath + '.part')).size === 50_000, 'C2: one confirmed piece before the fault');
+  const { DatabaseSync } = await import('node:sqlite');
+  const lockDb = new DatabaseSync(path.join(LOGS, 'index.db'));
+  lockDb.exec('PRAGMA busy_timeout = 2000; BEGIN EXCLUSIVE;'); // hold the index so the next index write fails
+  r = await cab3('POST', '/api/segments/idx-fail/chunks/1', null, chunk);
+  ok(r.status !== 200, 'C2: the piece is refused when the index cannot record it (not a false success)');
+  ok(fs.statSync(file(ifPath + '.part')).size === 50_000, 'C2: the half-written piece is trimmed back (no torn bytes left in the file)');
+  lockDb.exec('COMMIT'); lockDb.close();
+  r = await cab3('POST', '/api/segments/idx-fail/chunks/1', null, chunk);
+  ok(r.status === 200 && r.data.bytes === 100_000, 'C2: the resend of the same piece is accepted');
+  r = await cab3('POST', '/api/segments/idx-fail/finish', { durationSec: 10 });
+  ok(fs.existsSync(file(ifPath)) && fs.statSync(file(ifPath)).size === 100_000, 'C2: the saved file has each piece exactly once (no duplication)');
   // index damaged: set aside, rebuilt
+  const totalNow = (await admin('GET', '/api/recordings?hidden=all')).data.total;
   await kill();
   for (const f of fs.readdirSync(LOGS)) if (f.startsWith('index.db-')) fs.rmSync(path.join(LOGS, f));
   fs.writeFileSync(path.join(LOGS, 'index.db'), Buffer.alloc(8192, 0x5a));
   startServer(); await waitUp(); await waitIndexed();
   r = await admin('GET', '/api/recordings?hidden=all');
-  ok(r.data.total === totalAll && fs.readdirSync(LOGS).some((f) => f.startsWith('index.db.broken-')), 'damaged index set aside and rebuilt');
+  ok(r.data.total === totalNow && fs.readdirSync(LOGS).some((f) => f.startsWith('index.db.broken-')), 'damaged index set aside and rebuilt');
 
   console.log('Settings');
   r = await admin('PUT', '/api/settings/general', { schoolName: 'Noor Academy Karachi', recording: { quality: 'smooth' } });
