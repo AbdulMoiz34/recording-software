@@ -85,7 +85,7 @@ export default function Setup({ onDone }) {
 
   return (
     <div className="setup">
-      <div className="setup-head"><LogoFull width={150} /><div><b>{APP_NAME}</b><small>First-time setup · about 5 minutes</small></div></div>
+      <div className="setup-head"><LogoFull width={200} /></div>
       <ol className="stepper">
         {STEPS.map((s, i) => <li key={s} className={i === step ? 'on' : i < step ? 'done' : ''}><span>{i < step ? <Icon name="check" size={13} /> : i + 1}</span>{s}</li>)}
       </ol>
