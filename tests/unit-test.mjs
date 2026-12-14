@@ -7,8 +7,8 @@ import path from 'node:path';
 import tls from 'node:tls';
 import forge from 'node-forge';
 
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'taleem-unit-'));
-process.env.TALEEM_DATA = path.join(TMP, 'data');
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lqa-unit-'));
+process.env.LQA_DATA = path.join(TMP, 'data');
 const { ensureCerts } = await import('../server/certs.js');
 
 let pass = 0, fail = 0;
@@ -69,13 +69,11 @@ try {
   S.update((s) => { s.configured = true; s.storagePath = STORE; });
   st.useStorage(STORE);
   ensureCerts(path.join(S.DATA_DIR, 'certs'), ['192.168.1.20'], 'X');
-  const old = path.join(STORE, 'system_logs', 'config_backup', 'certs');
-  fs.mkdirSync(old, { recursive: true });
-  fs.writeFileSync(path.join(old, 'ca.key'), 'old private key'); // left by version 1.0.0
+  const copied = path.join(STORE, 'system_logs', 'config_backup', 'certs');
   await jobs.saveConfigCopy();
   const copy = JSON.parse(fs.readFileSync(path.join(STORE, 'system_logs', 'config_backup', 'settings.json'), 'utf8'));
   ok(copy.configured === true && !('secret' in copy), 'settings copied without the session secret');
-  ok(fs.existsSync(path.join(old, 'ca.crt')) && !fs.existsSync(path.join(old, 'ca.key')) && !fs.existsSync(path.join(old, 'server.key')), 'no private key on the drive (old copy removed)');
+  ok(fs.existsSync(path.join(copied, 'ca.crt')) && !fs.existsSync(path.join(copied, 'ca.key')) && !fs.existsSync(path.join(copied, 'server.key')), 'no private key on the drive');
 
   console.log('Sign-in limits and logs');
   for (let i = 0; i < 19; i++) S.failed('teacher-all:T', 20);

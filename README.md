@@ -1,4 +1,4 @@
-# Taleem Lens
+# LQA Recorder
 
 > New on this project? Read [HANDOVER.md](HANDOVER.md) first: context, decisions, test status, delivery and next steps.
 
@@ -27,21 +27,21 @@ During UI work: `npm run server` in one terminal and `npx vite` in another (Vite
 
 ```bash
 npm test           # API tests on a throw-away server + certificate/settings unit tests
-npm run package    # release/TaleemLens-<version>.zip — Node.js included, installer, guides
+npm run package    # release/LQARecorder-<version>.zip — Node.js included, installer, guides
 ```
 
 Bump `version` in `package.json` before packaging a new release. Installing a newer ZIP keeps the academy's settings and recordings.
 
 ### Build the ZIP on any computer (Mac, Linux or Windows)
 
-`npm run package` downloads the official Windows `node.exe` from nodejs.org (latest 24.x LTS, SHA-256 checked, cached in `release/.node`) and zips everything with the system's `zip` (PowerShell on Windows). Copy `release/TaleemLens-<version>.zip` to the admin laptop (USB stick, Google Drive), Extract All, `INSTALL.bat`. Offline: `TL_NODE_EXE=/path/to/node.exe npm run package`.
+`npm run package` downloads the official Windows `node.exe` from nodejs.org (latest 24.x LTS, SHA-256 checked, cached in `release/.node`) and zips everything with the system's `zip` (PowerShell on Windows). Copy `release/LQARecorder-<version>.zip` to the admin laptop (USB stick, Google Drive), Extract All, `INSTALL.bat`. Offline: `LQA_NODE_EXE=/path/to/node.exe npm run package`.
 
 ## Layout
 
 | Path | What |
 |------|------|
 | `server/index.js` | HTTP + HTTPS server, all API routes |
-| `server/settings.js` | `data/settings.json`, password/PIN hashing (scrypt), signed session cookies, brute-force lock |
+| `server/settings.js` | `data/settings.json`, password and academy-code hashing (scrypt), signed session cookies, brute-force lock |
 | `server/store.js` | recordings folder (cabin / day / time), one file per 30 minutes, hide / trash, index sync with the drive |
 | `server/db.js` | recordings index `system_logs/index.db` (SQLite): rebuilt from the files if lost or damaged |
 | `server/jobs.js` | backup copy to a second drive, automatic clean-up, closing interrupted files, settings copy to the drive |
@@ -50,15 +50,17 @@ Bump `version` in `package.json` before packaging a new release. Installing a ne
 | `src/` | React app: `Setup` wizard, `Login` (admin password), `Recorder` (cabin set-up + Start/Stop), `Admin` dashboard, `Settings`, `System`, `uploader.js` (IndexedDB queue: nothing is lost on Wi-Fi/power cuts) |
 | `installer/` | `INSTALL.bat` / `install.ps1` (scheduled task as SYSTEM at startup, firewall 4000/4443, no sleep, shortcuts), uninstall, reset-admin |
 | `docs/` | client guides (English), served in the app under Help |
-| `delivery/` | delivery guide and acceptance checklist |
-| `tests/` | API test suite |
+| `public/` | the academy's logo and icons |
+| `delivery/` | acceptance checklist |
+| `tests/` | API and unit tests |
 
 ## How recording works
 
 1. Once per Chromebook: cabin number + academy code (`/api/cabin/join`) → a signed cabin token kept in the browser and sent with every request (`X-Upload-Token`).
 2. `getDisplayMedia` (entire screen) + microphone are mixed; `MediaRecorder` (VP8/Opus) emits a piece every 5 s.
-3. Each piece is stored in IndexedDB first, then posted in order (`/api/segments/:id/chunks/:seq`); the server appends it to `Cabin_NN/DD-MM-YYYY/HH-MM-SS.webm.part`. Duplicates are ignored, so resending is always safe.
+3. Each piece is stored in IndexedDB first, then posted in order (`/api/segments/:id/chunks/:seq`); the server appends it to `Cabin_NN/DD-MM-YYYY/HH-MM-SS.webm.part`. Duplicates are ignored, so resending is always safe; a piece after a missing one is kept in `system_logs/orphan_pieces`.
 4. Every 30 minutes a new recorder starts before the old one stops: no gap (3 hours = 6 files). Stop pauses; Start begins a new file. `finish` renames the file and writes its `.json` (metadata).
 5. If the tab is closed or the power goes out, the remaining pieces are sent the next time the page opens; files without news for 2 hours are closed automatically.
+6. The server checks the recordings drive every 5 s. The folder carries an id (`system_logs/drive-id`), so it is found again under another drive letter and another drive is never used by mistake. While the drive is missing, pieces wait on the Chromebooks.
 
 Installer scripts change Windows settings (scheduled task, firewall, power): test them in Windows Sandbox, not on a development PC.

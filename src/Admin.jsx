@@ -1,17 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import Icon from './icons.jsx';
-import { mb, hms } from './format.js';
+import { BYTES_PER_HOUR, cabinLabel as label, cabinNumber, dmy, hm, hms, mb, todayKey } from './format.js';
 import { get, post as apiPost } from './api.js';
+import { Alert, Modal, useToast } from './components.jsx';
 
-const DEFAULT_BPH = ((250_000 + 48_000) * 3600) / 8; // class mode estimate, bytes per hour
 const PAGE = 50; // recordings per page: the server sends one page, never the whole list
 const EMPTY = { items: [], total: 0, hiddenCount: 0, facets: { cabins: [], dates: [] } };
-const label = (cabin = '') => cabin.replace('_', ' ');
-const dmy = (key = '') => key.split('-').reverse().join('-'); // 2026-12-11 → 11-12-2026
-const pad = (n) => String(n).padStart(2, '0');
-const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-const hm = (sec) => { const m = Math.round(sec / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${pad(m % 60)} min`; };
 
 export default function Admin() {
   const [storage, setStorage] = useState(null);
@@ -27,17 +21,22 @@ export default function Admin() {
   const [showHidden, setShowHidden] = useState(false);
   const [confirmDel, setConfirmDel] = useState(null);
   const [scanning, setScanning] = useState(false);
-  const [toast, setToast] = useState(null);
-  const toastTimer = useRef(null);
+  const [notify, toast] = useToast();
   const query = useRef('');
+  const asked = useRef(0);
 
-  // The filters and the page are sent to the server, which answers with that page only.
-  // A signed-out admin (session ended) goes back to the sign-in screen (api.js), no crash.
+  // The server answers with the filtered page only. A 401 sends the admin to the sign-in (api.js).
   async function load() {
+    const mine = ++asked.current; // an older answer (other filter) arriving late is ignored
     try {
       const [s, r, l, d] = await Promise.all([get('/api/storage'), get('/api/recordings?' + query.current), get('/api/live'), get('/api/cabins/day')]);
+      if (mine !== asked.current) return;
       setStorage(s); setData(r); setLive(l); setDay(d); setOffline(false);
-    } catch (e) { if (e.status !== 401) setOffline(true); }
+    } catch (e) {
+      // 503 = the server answers but the drive is not there: say so, not "server not reachable"
+      if (e.status === 503) { setStorage((s) => ({ ...s, driveMissing: true })); setOffline(false); }
+      else if (e.status !== 401) setOffline(true);
+    }
   }
   useEffect(() => {
     const p = new URLSearchParams({ limit: PAGE, offset: page * PAGE, hidden: showHidden ? 'all' : 'visible' });
@@ -47,13 +46,9 @@ export default function Admin() {
     load();
   }, [filter, page, showHidden]);
   useEffect(() => { const t = setInterval(load, 3000); return () => clearInterval(t); }, []);
+  // the last page emptied (recordings hidden or deleted): go back to the new last page
+  useEffect(() => { if (page > 0 && page * PAGE >= data.total) setPage(Math.max(0, Math.ceil(data.total / PAGE) - 1)); }, [data.total]);
   const setF = (f) => { setFilter(f); setPage(0); };
-
-  function notify(text, undo) {
-    clearTimeout(toastTimer.current);
-    setToast({ text, undo });
-    toastTimer.current = setTimeout(() => setToast(null), 5000);
-  }
   async function rescan() {
     setScanning(true);
     try {
@@ -83,9 +78,9 @@ export default function Admin() {
   const shown = data.items;
   const from = data.total ? page * PAGE + 1 : 0, to = Math.min(data.total, (page + 1) * PAGE);
   const filtered = filter.cabin || filter.date;
-  const bph = storage?.bytesPerHour || DEFAULT_BPH;
+  const bph = storage?.bytesPerHour || BYTES_PER_HOUR.class;
   const perDay = plan.cabins * plan.hours * bph;
-  const days = storage ? (storage.capacity - storage.used) / perDay : 0;
+  const days = storage?.capacity ? (storage.freeOnDisk) / perDay : null;
   const usedPct = storage?.capacity ? (storage.used / storage.capacity) * 100 : 0;
   const recordingNow = new Set(live.map((l) => l.cabin));
 
@@ -103,10 +98,10 @@ export default function Admin() {
         </div>
       </header>
 
-      {storage?.driveMissing && <div className="alert error"><Icon name="drive" />The recordings drive is not connected to this laptop. The cabins&apos; recordings wait on their Chromebooks until it is plugged in again.</div>}
-      {(storage?.indexing || data.indexing) && <div className="alert info"><Icon name="layers" />Building the list of recordings from the drive. It fills in by itself in a moment.</div>}
+      {storage?.driveMissing && <Alert icon="drive">The recordings drive is not connected. The server is looking for <code>{storage.root}</code> and picks it up by itself a few seconds after it appears in File Explorer, even under another drive letter. Meanwhile the cabins&apos; recordings wait on their Chromebooks. If the recordings are now in another folder, choose it in Settings → Storage.</Alert>}
+      {(storage?.indexing || data.indexing) && <Alert kind="info">Building the list of recordings from the drive. It fills in by itself in a moment.</Alert>}
       {storage?.capacity && storage.freeOnDisk / storage.capacity < 0.1 && (
-        <div className="alert error"><Icon name="drive" />The recordings drive is almost full ({mb(storage.freeOnDisk)} left). Delete old recordings, or plug in a bigger drive (Settings → Storage).</div>
+        <Alert icon="drive">The recordings drive is almost full ({mb(storage.freeOnDisk)} left). Delete old recordings, or plug in a bigger drive (Settings → Storage).</Alert>
       )}
 
       <div className="kpis">
@@ -196,7 +191,7 @@ export default function Admin() {
               ))}</tbody>
             </table>
           </div>
-        ) : <Tree recs={shown} onPlay={setPlaying} />}
+        ) : <Tree recs={shown} root={storage?.root} onPlay={setPlaying} />}
         {data.total > PAGE && <Pager from={from} to={to} total={data.total} page={page} setPage={setPage} />}
       </section>
 
@@ -216,17 +211,14 @@ export default function Admin() {
               <li><span>One hour of class</span><b>{mb(bph)}</b></li>
               <li><span>New recordings per day</span><b>{mb(perDay)}</b></li>
             </ul>
-            <div className="full-in"><span>Drive full in</span><b>≈ {Math.max(0, Math.round(days)).toLocaleString()} days</b></div>
+            <div className="full-in"><span>Drive full in</span><b>{days == null ? '—' : `≈ ${Math.max(0, Math.round(days)).toLocaleString()} days`}</b></div>
           </div>
         </div>
       </section>
 
       {playing && <Player rec={playing} onClose={() => setPlaying(null)} />}
-      {confirmDel && <ConfirmDelete rec={confirmDel} onCancel={() => setConfirmDel(null)} onConfirm={() => remove(confirmDel)} />}
-      {toast && createPortal(
-        <div className="toast"><Icon name="checkCircle" size={17} /><span>{toast.text}</span>
-          {toast.undo && <button className="link" onClick={() => { const u = toast.undo; setToast(null); u(); }}><Icon name="undo" size={14} />Undo</button>}
-        </div>, document.body)}
+      {confirmDel && <ConfirmDelete rec={confirmDel} root={storage?.root} onCancel={() => setConfirmDel(null)} onConfirm={() => remove(confirmDel)} />}
+      {toast}
     </div>
   );
 }
@@ -241,26 +233,18 @@ function Pager({ from, to, total, page, setPage }) {
   );
 }
 
-function ConfirmDelete({ rec, onCancel, onConfirm }) {
-  useEffect(() => {
-    const k = (e) => e.key === 'Escape' && onCancel();
-    addEventListener('keydown', k);
-    return () => removeEventListener('keydown', k);
-  }, []);
-  return createPortal(
-    <div className="modal" onClick={onCancel}>
-      <div className="modal-box confirm" onClick={(e) => e.stopPropagation()}>
-        <div className="confirm-ic"><Icon name="trash" size={22} /></div>
-        <h3>Delete this recording?</h3>
-        <p><b>{label(rec.cabin)}</b> · {rec.date} · {rec.time}</p>
-        <p className="muted">The video is moved to the <code>EDUCATION_SERVER\trash</code> folder and removed for good after 30 days. To get it back before that, move it from there to its original folder.</p>
-        <div className="confirm-actions">
-          <button className="btn ghost" onClick={onCancel}>Cancel</button>
-          <button className="btn danger" onClick={onConfirm}><Icon name="trash" size={15} />Delete</button>
-        </div>
+function ConfirmDelete({ rec, root, onCancel, onConfirm }) {
+  return (
+    <Modal box="confirm" onClose={onCancel}>
+      <div className="confirm-ic"><Icon name="trash" size={22} /></div>
+      <h3>Delete this recording?</h3>
+      <p><b>{label(rec.cabin)}</b> · {rec.date} · {rec.time}</p>
+      <p className="muted">The video is moved to the <code>{root}\trash</code> folder and removed for good after 30 days. To get it back before that, move it from there to its original folder.</p>
+      <div className="confirm-actions">
+        <button className="btn ghost" onClick={onCancel}>Cancel</button>
+        <button className="btn danger" onClick={onConfirm}><Icon name="trash" size={15} />Delete</button>
       </div>
-    </div>,
-    document.body,
+    </Modal>
   );
 }
 
@@ -293,27 +277,24 @@ function Status({ s }) {
   return <span className="status warn">Incomplete</span>;
 }
 
-// recordings / Cabin_03 / 11-12-2026 / 09-00-04.webm, as on the drive
-function Tree({ recs, onPlay }) {
+// recordings / Cabin_03 / 11-12-2026 / 09-00-04.webm, as on the drive (the files of this page)
+function Tree({ recs, root = '', onPlay }) {
   const tree = useMemo(() => {
-    const root = {};
-    for (const r of recs) {
-      const n = ((root[r.cabin] ||= {})[r.date] ||= []);
-      n.push(r);
-    }
-    return root;
+    const t = {};
+    for (const r of recs) ((t[r.cabin] ||= {})[r.dateKey] ||= []).push(r);
+    return t;
   }, [recs]);
   return (
     <div className="tree">
-      <div className="node root"><Icon name="drive" size={17} /><b>EDUCATION_SERVER</b></div>
+      <div className="node root"><Icon name="drive" size={17} /><b>{root.split(/[\\/]/).pop() || 'Recordings'}</b></div>
       <div className="children">
         <details open><summary><Icon name="folderOpen" size={17} />recordings</summary>
           <div className="children">
             {Object.keys(tree).sort().map((cabin) => (
               <details key={cabin} open><summary><Icon name="folderOpen" size={17} />{cabin}</summary>
                 <div className="children">
-                  {Object.keys(tree[cabin]).sort((a, b) => dmy(b).localeCompare(dmy(a))).map((date) => (
-                    <details key={date} open><summary><Icon name="folderOpen" size={17} />{date}</summary>
+                  {Object.keys(tree[cabin]).sort().reverse().map((date) => (
+                    <details key={date} open><summary><Icon name="folderOpen" size={17} />{dmy(date)}</summary>
                       <div className="children">
                         {tree[cabin][date].sort((a, b) => a.file.localeCompare(b.file)).map((f) => (
                           <button key={f.path} className="node file" onClick={() => onPlay(f)}>
@@ -339,11 +320,6 @@ function Tree({ recs, onPlay }) {
 
 function Player({ rec, onClose }) {
   const ref = useRef(null);
-  useEffect(() => {
-    const k = (e) => e.key === 'Escape' && onClose();
-    addEventListener('keydown', k);
-    return () => removeEventListener('keydown', k);
-  }, []);
   // MediaRecorder files have no duration header: seek to the end once so the bar works
   function fixDuration() {
     const v = ref.current;
@@ -352,20 +328,17 @@ function Player({ rec, onClose }) {
       v.addEventListener('timeupdate', function once() { v.removeEventListener('timeupdate', once); v.currentTime = 0; });
     }
   }
-  return createPortal(
-    <div className="modal" onClick={onClose}>
-      <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+  return (
+    <Modal box="" onClose={onClose}>
         <div className="modal-head">
           <div className="who">
-            <span className="avatar tone-emerald">{rec.cabin.replace(/\D/g, '')}</span>
+            <span className="avatar tone-emerald">{cabinNumber(rec.cabin)}</span>
             <span><b>{label(rec.cabin)}</b><small>{rec.date} · {rec.time}{rec.durationSec ? ' · ' + hms(rec.durationSec) : ''}</small></span>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" /></button>
         </div>
         <video ref={ref} key={rec.url + rec.bytes} src={rec.url} controls autoPlay onLoadedMetadata={fixDuration} />
         <div className="modal-foot"><Icon name="folder" size={15} /><code>{rec.path}</code></div>
-      </div>
-    </div>,
-    document.body,
+    </Modal>
   );
 }

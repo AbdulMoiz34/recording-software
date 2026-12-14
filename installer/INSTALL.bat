@@ -1,6 +1,6 @@
 @echo off
-title Taleem Lens - Installation
-rem Installs or updates Taleem Lens on this laptop. Recordings and settings are kept on update.
+title LQA Recorder - Installation
+rem Installs or updates LQA Recorder on this laptop. Recordings and settings are kept on update.
 
 net session >nul 2>&1
 if %errorlevel% neq 0 (

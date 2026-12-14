@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import Icon from './icons.jsx';
 import { Uploader } from './uploader.js';
-import { mb, hms } from './format.js';
+import { cabinNumber, hms, mb } from './format.js';
+import { api, get, post } from './api.js';
 import { clog } from './clientlog.js';
-import { Spinner } from './components.jsx';
+import { Alert, Spinner, useAction } from './components.jsx';
 
 // "class": enough to see and hear a video class, small files (default) · "smooth": fluid video
 const QUALITY = {
@@ -17,6 +18,9 @@ const insecureMsg = 'Screen recording needs the secure address (https://…:4443
 const loadDevice = () => { try { return JSON.parse(localStorage.getItem(DEVICE_KEY)) || null; } catch { return null; } };
 const saveDevice = (d) => { try { localStorage.setItem(DEVICE_KEY, JSON.stringify(d)); } catch {} };
 
+// Why the pieces wait on this Chromebook (uploader.js: waitReason)
+const WAITING = { drive: 'Admin laptop: drive not connected', full: 'Admin laptop: drive full', network: 'Offline' };
+
 function pickMime() {
   // VP8 first: lighter to encode, safer on entry-level Chromebooks
   for (const m of ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm']) {
@@ -25,7 +29,7 @@ function pickMime() {
   return '';
 }
 
-export default function Recorder({ onStatus }) {
+export default function Recorder() {
   const [device, setDevice] = useState(loadDevice);
   const [needCode, setNeedCode] = useState(!loadDevice());
   const [config, setConfig] = useState(null);
@@ -43,23 +47,22 @@ export default function Recorder({ onStatus }) {
   const levelRef = useRef(null);
 
   useEffect(() => {
-    fetch('/api/public').then((x) => x.json()).then(setConfig)
-      .catch(() => setError('Cannot reach the academy server. Check the Wi-Fi and that the admin laptop is on.'));
+    // the recording quality chosen by the administrator (tried again until the server answers)
+    let timer;
+    const loadConfig = () => get('/api/public').then(setConfig).catch(() => { timer = setTimeout(loadConfig, 5000); });
+    loadConfig();
     // one uploader for the whole page: it also sends pieces left by an earlier, interrupted recording
     r.current.uploader = new Uploader(setNet);
     r.current.uploader.restore().then((n) => { if (n) { setRestored(n); clog('info', `restored ${n} waiting piece(s) from an earlier recording`); } });
-    return () => { cleanup(); r.current.uploader?.stop(); };
+    return () => { clearTimeout(timer); cleanup(); r.current.uploader?.stop(); };
   }, []);
 
   // Is this Chromebook still set up? (the admin may have asked every Chromebook to enter a new code)
   useEffect(() => {
     r.current.uploader?.setCurrent(device);
     if (!device) return;
-    fetch('/api/cabin/me', { headers: { 'X-Upload-Token': device.token } })
-      .then((x) => { if (x.status === 401) setNeedCode(true); }).catch(() => {});
+    api('GET', '/api/cabin/me', null, { 'X-Upload-Token': device.token }).catch((e) => { if (e.status === 401) setNeedCode(true); });
   }, [device]);
-
-  useEffect(() => { onStatus?.({ state, elapsed }); }, [state, elapsed]);
 
   useEffect(() => {
     if (state !== 'recording') return;
@@ -217,21 +220,21 @@ export default function Recorder({ onStatus }) {
           <p>Press Start at the beginning of your classes. Your screen and voice are saved on the academy laptop, one file every 30 minutes.</p>
         </div>
         <div className="who-chip">
-          <span className="avatar sm tone-emerald">{device.cabin.replace(/\D/g, '')}</span>
+          <span className="avatar sm tone-emerald">{cabinNumber(device.cabin)}</span>
           <span><b>{device.label}</b><small>this Chromebook</small></span>
           <button className="btn ghost sm" disabled={busy} title={busy ? 'Stop the recording first' : ''} onClick={() => setNeedCode(true)}>Change cabin</button>
         </div>
       </header>
 
-      {!window.isSecureContext && !error && <div className="alert warn"><Icon name="shield" />{insecureMsg}</div>}
-      {error && <div className="alert error"><Icon name="x" />{error}</div>}
-      {warn && <div className="alert warn"><Icon name="mic" />{warn}</div>}
-      {net.authLost && <div className="alert warn"><Icon name="shield" />This Chromebook must enter the academy code again. {net.queued} piece(s) are kept safely on this device and are sent afterwards. <button className="link" disabled={busy} onClick={() => setNeedCode(true)}>Enter the code</button></div>}
-      {net.storageError && <div className="alert warn"><Icon name="drive" />This Chromebook cannot keep recording pieces (its storage is full or blocked). Pieces are sent straight away, but if the Wi-Fi drops part of the class can be lost. Free some space on this Chromebook.</div>}
-      {!net.authLost && !net.online && net.lastError && net.queued > 0 && <div className="alert warn"><Icon name="wifiOff" />Not sent yet ({net.lastError}). {net.queued} piece(s) are kept safely on this device and will be sent automatically.</div>}
+      {!window.isSecureContext && !error && <Alert kind="warn">{insecureMsg}</Alert>}
+      {error && <Alert>{error}</Alert>}
+      {warn && <Alert kind="warn" icon="mic">{warn}</Alert>}
+      {net.authLost && <Alert kind="warn">This Chromebook must enter the academy code again. {net.queued} piece(s) are kept safely on this device and are sent afterwards. <button className="link" disabled={busy} onClick={() => setNeedCode(true)}>Enter the code</button></Alert>}
+      {net.storageError && <Alert kind="warn" icon="drive">This Chromebook cannot keep recording pieces (its storage is full or blocked). Pieces are sent straight away, but if the Wi-Fi drops part of the class can be lost. Free some space on this Chromebook.</Alert>}
+      {!net.authLost && !net.online && net.lastError && net.queued > 0 && <Alert kind="warn" icon="wifiOff">Not sent yet ({net.lastError}). {net.queued} piece(s) are kept safely on this device and will be sent automatically.</Alert>}
       {restored > 0 && !busy && (net.queued > 0
-        ? <div className="alert info"><Icon name="wifi" />Sending {net.queued} piece(s) of an earlier recording that was interrupted…</div>
-        : <div className="alert ok"><Icon name="checkCircle" />The earlier interrupted recording was saved on the academy laptop.</div>)}
+        ? <Alert kind="info" icon="wifi">Sending {net.queued} piece(s) of an earlier recording that was interrupted…</Alert>
+        : <Alert kind="ok">The earlier interrupted recording was saved on the academy laptop.</Alert>)}
 
       <div className="rec-layout">
         <section className="card setup">
@@ -239,7 +242,7 @@ export default function Recorder({ onStatus }) {
           <p className="hint"><Icon name="clock" size={15} />A new file is saved every <b>30 minutes</b>. Stop pauses; Start again continues in a new file.</p>
           <div className="setup-foot">
             {state === 'idle' || state === 'starting' ? (
-              <button className="btn rec-btn" disabled={!config || state === 'starting'} onClick={start}>
+              <button className="btn rec-btn" disabled={state === 'starting'} onClick={start}>
                 <span className="rec-dot" />{state === 'starting' ? 'Choose your screen…' : 'Start recording'}
               </button>
             ) : (
@@ -268,7 +271,7 @@ export default function Recorder({ onStatus }) {
                 : <span className="badge idle">Ready</span>}
               {busy && (net.online
                 ? <span className="badge ok"><Icon name="wifi" size={14} />Synced with the academy laptop</span>
-                : <span className="badge warn"><Icon name="wifiOff" size={14} />Offline · {net.queued} waiting ({mb(net.pendingBytes)})</span>)}
+                : <span className="badge warn"><Icon name={net.waitReason === 'network' ? 'wifiOff' : 'drive'} size={14} />{WAITING[net.waitReason] || WAITING.network} · {net.queued} saved here, waiting ({mb(net.pendingBytes)})</span>)}
             </div>
           </div>
 
@@ -308,20 +311,13 @@ export default function Recorder({ onStatus }) {
 
 // Once per Chromebook: its cabin number and the academy code (given by the administrator)
 function CabinSetup({ current, onDone, onCancel }) {
-  const [cabin, setCabin] = useState(current ? String(Number(current.cabin.replace(/\D/g, ''))) : '');
+  const [cabin, setCabin] = useState(current ? String(Number(cabinNumber(current.cabin))) : '');
   const [code, setCode] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run } = useAction();
   async function submit(e) {
     e.preventDefault();
-    setBusy(true); setError('');
-    try {
-      const x = await fetch('/api/cabin/join', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cabin, code }) });
-      const d = await x.json().catch(() => ({}));
-      if (!x.ok) throw new Error(d.error || 'Error ' + x.status);
-      onDone({ cabin: d.cabin, label: d.label, token: d.token });
-    } catch (err) { setError(err.message === 'Failed to fetch' ? 'Cannot reach the academy server. Check the Wi-Fi.' : err.message); }
-    setBusy(false);
+    const d = await run(() => post('/api/cabin/join', { cabin, code }));
+    if (d) onDone({ cabin: d.cabin, label: d.label, token: d.token });
   }
   return (
     <div className="auth">
@@ -331,7 +327,7 @@ function CabinSetup({ current, onDone, onCancel }) {
         <p className="muted">Once only. Its recordings will be saved under this cabin.</p>
         <label className="lbl">Cabin number<input autoFocus inputMode="numeric" value={cabin} onChange={(e) => setCabin(e.target.value)} placeholder="e.g. 3" /></label>
         <label className="lbl">Academy code<input type="password" inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" placeholder="from the administrator" /></label>
-        {error && <div className="alert error"><Icon name="x" />{error}</div>}
+        {error && <Alert>{error}</Alert>}
         <button className="btn primary lg block" disabled={busy || !cabin.trim() || !code.trim()}>{busy && <Spinner />}Save</button>
         {onCancel && <button type="button" className="btn ghost block" onClick={onCancel}>Cancel</button>}
       </form>

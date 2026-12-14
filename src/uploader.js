@@ -3,7 +3,7 @@
 // if the Wi-Fi drops, the power goes out or the tab is closed, nothing is lost.
 // Pieces still waiting are sent automatically the next time the page opens.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const DB = 'taleem-lens', STORE = 'queue';
+const DB = 'taleem-lens', STORE = 'queue'; // first version's name: renaming it would lose waiting pieces
 
 function openDb() {
   return new Promise((resolve) => {
@@ -38,6 +38,7 @@ export class Uploader {
     this.failures = 0;
     this.stopped = false;
     this.storageError = false;
+    this.waitReason = ''; // why pieces wait: network | drive (admin laptop's drive missing) | full
     this.onChange = onChange;
     this.dbReady = openDb();
   }
@@ -61,15 +62,17 @@ export class Uploader {
     return rows.length;
   }
 
-  async push(op) {
-    const db = await this.dbReady;
+  // Queued at once (so idle() and Stop see it), saved on the device in the background.
+  push(op) {
     const { onDone, ...stored } = op;
-    op.key = await tx(db, 'readwrite', (s) => s.add(stored));
-    // not saved on the device (storage full or blocked): it is only in memory until sent
-    if (op.key == null) this.storageError = true;
+    op.saved = this.dbReady.then((db) => tx(db, 'readwrite', (s) => s.add(stored))).then((key) => {
+      if (key == null) { this.storageError = true; this.emit(); } // storage full or blocked: only in memory until sent
+      return key;
+    });
     this.q.push(op);
     this.emit();
     this.pump();
+    return op.saved;
   }
 
   // This Chromebook's current cabin and token: a piece refused because its token is from before
@@ -83,7 +86,7 @@ export class Uploader {
   pendingBytes() { return this.q.reduce((a, o) => a + (o.blob?.size || 0), 0); }
   emit() {
     if (this.stopped) return;
-    this.onChange?.({ queued: this.q.length, pendingBytes: this.pendingBytes(), online: this.online, uploaded: this.uploaded, authLost: this.authLost, lastError: this.lastError, storageError: this.storageError });
+    this.onChange?.({ queued: this.q.length, pendingBytes: this.pendingBytes(), online: this.online, uploaded: this.uploaded, authLost: this.authLost, lastError: this.lastError, storageError: this.storageError, waitReason: this.waitReason });
   }
   async idle(maxMs = 20000) {
     const end = Date.now() + maxMs;
@@ -99,11 +102,13 @@ export class Uploader {
       try {
         await this.send(op);
         this.q.shift();
-        if (op.key != null) { const db = await this.dbReady; await tx(db, 'readwrite', (s) => s.delete(op.key)); }
+        const key = op.key ?? (await op.saved); // restored pieces already have their key
+        if (key != null) { const db = await this.dbReady; await tx(db, 'readwrite', (s) => s.delete(key)); }
         if (op.blob) this.uploaded += op.blob.size;
         this.online = true;
         this.authLost = false;
         this.lastError = '';
+        this.waitReason = '';
         this.failures = 0;
         this.emit();
       } catch (e) {
@@ -113,6 +118,7 @@ export class Uploader {
         const cur = this.current;
         if (e.status === 401 && cur && op.cabin === cur.cabin && op.auth !== cur.token) { op.auth = cur.token; this.failures = 0; continue; }
         this.lastError = e.message;
+        this.waitReason = e.status === 503 ? 'drive' : e.status === 507 ? 'full' : 'network';
         this.failures += 1;
         this.emit();
         await sleep(Math.min(30000, 2000 * 2 ** Math.min(4, this.failures - 1)));
@@ -123,8 +129,8 @@ export class Uploader {
   }
 
   async send(op) {
-    // The cabin's token travels with every piece: the right cabin's file, even if this Chromebook changed cabin since
-    // X-Client-Time: this device's clock, so the server can correct a wrong clock
+    // Each piece carries its cabin's token (the right file even if this Chromebook changed cabin since)
+    // and this device's clock (X-Client-Time), so the server can correct a wrong clock
     const headers = { 'X-Client-Time': String(Date.now()), ...(op.auth ? { 'X-Upload-Token': op.auth } : {}) };
     let url, body;
     if (op.type === 'create') {
@@ -134,7 +140,7 @@ export class Uploader {
     } else {
       url = `/api/segments/${op.segmentId}/finish`; headers['Content-Type'] = 'application/json'; body = JSON.stringify({ durationSec: op.durationSec });
     }
-    // A request that gets no answer is abandoned and tried again (a hung request used to freeze the queue)
+    // A request that gets no answer is abandoned and tried again, so a hung request never freezes the queue
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), op.type === 'chunk' ? 90000 : 20000);
     let r;

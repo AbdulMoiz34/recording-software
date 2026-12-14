@@ -1,17 +1,16 @@
-// Settings, accounts and sign-in for Taleem Lens.
-// Everything the school configures lives in data/settings.json (next to the app,
-// never on the recordings drive). Passwords and PIN codes are stored hashed.
+// Settings, administrator accounts and sign-in.
+// Everything the academy configures lives in data/settings.json (next to the app,
+// never on the recordings drive). Passwords and the academy code are stored hashed.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 export const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const DATA_DIR = path.resolve(process.env.TALEEM_DATA || path.join(APP_ROOT, 'data'));
+export const DATA_DIR = path.resolve(process.env.LQA_DATA || path.join(APP_ROOT, 'data'));
 const FILE = path.join(DATA_DIR, 'settings.json');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
-// only used before the setup wizard has run
 export const DEFAULT_STORAGE = path.join(DATA_DIR, '..', 'EDUCATION_SERVER');
 
 const DEFAULTS = () => ({
@@ -24,6 +23,7 @@ const DEFAULTS = () => ({
   codeVersion: 0,       // raised to make every Chromebook enter the code again
   recording: { quality: 'class' },
   backup: { enabled: false, path: '' },
+  storageId: null,      // id written in the recordings folder (system_logs/drive-id), see store.js
   secret: crypto.randomBytes(32).toString('hex'),
 });
 
@@ -89,6 +89,19 @@ export function verify(secret, stored) {
 
 export const newId = () => crypto.randomBytes(6).toString('hex');
 
+// ---- administrator accounts (setup, Settings → Administrators, RESET-ADMIN.bat) ----
+export const MIN_PASSWORD = 8;
+// The reason a username or password is refused, or '' when both are fine
+export function credentialsProblem(username, password) {
+  if (String(username || '').trim().length < 3) return 'The username needs at least 3 characters.';
+  if (String(password || '').length < MIN_PASSWORD) return `The password needs at least ${MIN_PASSWORD} characters.`;
+  return '';
+}
+export const cleanUsername = (u) => String(u || '').trim().toLowerCase();
+export const newAdmin = ({ username, name, password }) => ({
+  id: newId(), username: cleanUsername(username), name: String(name || username).trim(), hash: hash(password), createdAt: new Date().toISOString(),
+});
+
 // ---- signed sessions (stored in cookies) ----
 function sign(payload) {
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
@@ -116,31 +129,29 @@ function cookies(req) {
   return out;
 }
 
-const COOKIE = { admin: 'tl_admin' };
-const DAYS = 86400e3;
+const COOKIE = 'tl_admin';
+const SESSION_MS = 12 * 3600e3; // the dashboard also signs out after 30 minutes without use
 
-// sv = the account's session version: changing a password or code, or disabling the account,
-// raises it, which ends every session (and upload token) made before.
-const account = (_kind, id) => settings.admins.find((x) => x.id === id);
+// sv = the account's session version: changing its password raises it, which ends every
+// session made before.
 export function endSessions(acc) { acc.sv = (acc.sv || 0) + 1; }
 
-export function setSession(req, res, kind, id) {
-  const ttl = DAYS / 2; // 12 hours; the dashboard also signs out after 30 minutes without use
-  const token = sign({ k: kind, id, sv: account(kind, id)?.sv || 0, exp: Date.now() + ttl });
-  const secure = req.secure ? '; Secure' : '';
-  res.append('Set-Cookie', `${COOKIE[kind]}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${ttl / 1000}${secure}`);
+export function setSession(req, res, id) {
+  const sv = settings.admins.find((x) => x.id === id)?.sv || 0;
+  const token = sign({ k: 'admin', id, sv, exp: Date.now() + SESSION_MS });
+  res.append('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MS / 1000}${req.secure ? '; Secure' : ''}`);
 }
-export function clearSession(res, kind) {
-  res.append('Set-Cookie', `${COOKIE[kind]}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+export function clearSession(res) {
+  res.append('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
 }
 
 export function currentAdmin(req) {
-  const p = unsign(cookies(req)[COOKIE.admin]);
+  const p = unsign(cookies(req)[COOKIE]);
   const a = p?.k === 'admin' ? settings.admins.find((x) => x.id === p.id) : null;
   return a && (a.sv || 0) === (p.sv || 0) ? a : null;
 }
 
-// ---- brute-force protection for passwords and PIN codes ----
+// ---- brute-force protection for passwords and the academy code ----
 const attempts = new Map(); // key -> { fails, until }
 export function blocked(key) {
   const a = attempts.get(key);

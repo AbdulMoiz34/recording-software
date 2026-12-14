@@ -12,8 +12,10 @@ export const status = {
 let backupRun = null;
 
 // Copy saved recordings to the backup folder. Every 15 minutes: only what changed, from the index.
-// Once a day (and when the backup folder changes): a full check of every file, by size.
-let lastFull = 0;
+// Once a day, at night (22:00–06:00, never during classes), and when the backup folder changes:
+// a full check of every file on both drives, by size. Its date is kept in the index.
+export const BACKUP_INSIDE = 'The backup folder cannot be inside the recordings folder. Use another drive.';
+const atNight = () => { const h = new Date().getHours(); return h >= 22 || h < 6; };
 export function runBackup({ full = false } = {}) {
   if (!backupRun) backupRun = doBackup(full).finally(() => { backupRun = null; });
   return backupRun;
@@ -32,10 +34,10 @@ async function doBackup(full) {
   let copied = 0;
   try {
     const target = path.resolve(cfg.path);
-    if ((target + path.sep).toLowerCase().startsWith((st.P.root + path.sep).toLowerCase())) throw new Error('The backup folder cannot be inside the recordings folder. Use another drive.');
+    if (st.isInside(target, st.P.root)) throw new Error(BACKUP_INSIDE);
     await fsp.mkdir(target, { recursive: true });
     if (st.backupTarget() !== target) { st.resetBackups(); st.setBackupTarget(target); full = true; }
-    if (Date.now() - lastFull > 24 * 3600e3) full = true;
+    if (atNight() && Date.now() - st.lastFullBackup() > 20 * 3600e3) full = true;
     if (full) {
       for (const f of await st.walk(st.P.rec, (n) => /\.(webm|json)$/.test(n))) {
         const dest = path.join(target, 'recordings', path.relative(st.P.rec, f));
@@ -45,7 +47,7 @@ async function doBackup(full) {
         await copyOne(f, dest);
         copied++;
       }
-      lastFull = Date.now();
+      st.setLastFullBackup(Date.now());
     }
     for (const l of st.recordingsToBackUp()) {
       const src = st.finalPath(l);
@@ -75,7 +77,7 @@ export async function emptyTrash() {
   let purged = 0;
   for (const f of await st.walk(st.P.trash, () => true)) {
     const s = await fsp.stat(f);
-    // ctime = when the file was moved into the trash
+    // dated when it was moved to the trash (store.js moveToTrash)
     if (Math.max(s.ctimeMs, s.mtimeMs) < limit) { await fsp.unlink(f); purged++; }
   }
   if (purged) st.log(`TRASH emptied: ${purged} file(s) deleted more than ${TRASH_DAYS} days ago removed`);
@@ -107,8 +109,6 @@ export async function saveConfigCopy() {
   await st.writeFileAtomic(path.join(dest, 'settings.json'), JSON.stringify(safeSettings, null, 2));
   const ca = path.join(S.DATA_DIR, 'certs', 'ca.crt');
   if (fs.existsSync(ca)) await fsp.copyFile(ca, path.join(dest, 'certs', 'ca.crt'));
-  // copies made by version 1.0.0 contained the private keys: remove them
-  for (const f of ['ca.key', 'server.key', 'server.crt', 'server.json']) await fsp.rm(path.join(dest, 'certs', f), { force: true });
 }
 
 export function startJobs() {

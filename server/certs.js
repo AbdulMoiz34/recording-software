@@ -1,7 +1,6 @@
-// Local HTTPS certificates for the school network.
-// Chrome only allows screen capture on HTTPS pages (or localhost). Teachers'
-// Chromebooks reach the admin laptop by its Wi-Fi IP, so the server needs a
-// certificate for that IP. We create:
+// HTTPS certificates for the academy's network.
+// Chrome only allows screen capture on HTTPS pages, and the Chromebooks reach the admin laptop
+// by its Wi-Fi address, so the server needs a certificate for that address. We create:
 //   - a small local certificate authority (ca.crt), installed ONCE on each Chromebook.
 //     It is limited ("name constraints") to private network addresses and .local names:
 //     even if its key were stolen, it could not be used to impersonate real websites.
@@ -52,7 +51,7 @@ function makeCa() {
   cert.serialNumber = serial();
   cert.validity.notBefore = new Date(Date.now() - DAY);
   cert.validity.notAfter = new Date(Date.now() + 10 * 365 * DAY);
-  const attrs = [{ name: 'commonName', value: 'Taleem Lens School CA' }, { name: 'organizationName', value: 'Taleem Lens' }];
+  const attrs = [{ name: 'commonName', value: 'LQA Recorder CA' }, { name: 'organizationName', value: 'LQA Recorder' }];
   cert.setSubject(attrs);
   cert.setIssuer(attrs);
   cert.setExtensions([
@@ -65,18 +64,10 @@ function makeCa() {
   return { key: pki.privateKeyToPem(keys.privateKey), cert: pki.certificateToPem(cert) };
 }
 
-// The names written in the server certificate
-function altNamesFor(ips, hostname, constrained) {
+// The names in the server certificate. The CA may only vouch for private addresses and .local
+// names, so a bare hostname or a public address is left out.
+function altNamesFor(ips, hostname) {
   const okHost = hostname && /^[A-Za-z0-9-]{1,63}$/.test(hostname);
-  if (!constrained) {
-    // CA made by version 1.0.0 (no constraints): same names as before
-    return [
-      { type: 2, value: 'localhost' }, { type: 7, ip: '127.0.0.1' },
-      ...(hostname ? [{ type: 2, value: hostname }, { type: 2, value: hostname + '.local' }] : []),
-      ...ips.map((ip) => ({ type: 7, ip })),
-    ];
-  }
-  // a limited CA cannot vouch for a bare hostname or a public address: leave them out
   return [
     { type: 2, value: 'localhost' }, { type: 7, ip: '127.0.0.1' },
     ...(okHost ? [{ type: 2, value: hostname.toLowerCase() + '.local' }] : []),
@@ -93,7 +84,7 @@ function makeServerCert(ca, altNames, now) {
   cert.serialNumber = serial();
   cert.validity.notBefore = new Date(now - DAY);
   cert.validity.notAfter = new Date(now + SERVER_DAYS * DAY);
-  cert.setSubject([{ name: 'commonName', value: 'Taleem Lens server' }]);
+  cert.setSubject([{ name: 'commonName', value: 'LQA Recorder server' }]);
   cert.setIssuer(caCert.subject.attributes);
   cert.setExtensions([
     { name: 'basicConstraints', cA: false },
@@ -105,7 +96,6 @@ function makeServerCert(ca, altNames, now) {
   return { key: pki.privateKeyToPem(keys.privateKey), cert: pki.certificateToPem(cert) };
 }
 
-let warnedUnconstrained = false;
 let warnedCaExpiry = false;
 
 // Returns the certificate to use. `changed` = a new server certificate was just made.
@@ -124,14 +114,10 @@ export function ensureCerts(dir, ips, hostname, log = () => {}, now = Date.now()
   }
   const caCert = pki.certificateFromPem(ca.cert);
   const constrained = caCert.extensions.some((e) => e.id === NAME_CONSTRAINTS);
-  if (!constrained && !warnedUnconstrained) {
-    warnedUnconstrained = true;
-    log('WARNING: the school certificate authority has no name limits (made by version 1.0.0). See the admin guide to replace it.');
-  }
   const caDaysLeft = (caCert.validity.notAfter.getTime() - now) / DAY;
   if (caDaysLeft < 365 && !warnedCaExpiry) warnedCaExpiry = true, log(`WARNING: the school certificate authority expires in ${Math.max(0, Math.round(caDaysLeft))} days.`);
 
-  const altNames = altNamesFor(ips, hostname, constrained);
+  const altNames = altNamesFor(ips, hostname);
   const wanted = JSON.stringify({ altNames });
   let current = '';
   try { current = fs.readFileSync(f('server.json'), 'utf8'); } catch {}
@@ -151,7 +137,7 @@ export function ensureCerts(dir, ips, hostname, log = () => {}, now = Date.now()
     fs.writeFileSync(f('server.json'), wanted);
     changed = true;
   }
-  if (changed) for (const ip of ips) if (constrained && !isPermittedIp(ip)) log(`WARNING: ${ip} is not a private network address; Chromebooks cannot use it.`);
+  if (changed) for (const ip of ips) if (!isPermittedIp(ip)) log(`WARNING: ${ip} is not a private network address; Chromebooks cannot use it.`);
   return {
     key: fs.readFileSync(f('server.key')),
     cert: fs.readFileSync(f('server.crt')),
