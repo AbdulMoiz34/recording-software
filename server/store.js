@@ -258,11 +258,21 @@ export function addChunk(id, seq, buf) {
     if (!l || l.nextSeq == null || l.status === 'stray') return { unknown: true };
     if (seq < l.nextSeq) return { duplicate: true };
     if (seq > l.nextSeq) return { outOfOrder: true, expected: l.nextSeq };
-    await appendDurable(l.status === 'closed' ? finalPath(l) : partPath(l), buf);
-    // on the disk first, then in the index, then "received" to the Chromebook
-    idx.addPiece(id, buf.length, Date.now());
-    // a late piece of a recording closed automatically (Chromebook offline a long time)
-    if (l.status === 'closed') await writeMeta(idx.bySegment(id));
+    const file = l.status === 'closed' ? finalPath(l) : partPath(l);
+    // On the disk first, then the index. If either step fails, trim the file back to the last
+    // confirmed size, so the Chromebook's resend writes this piece exactly once instead of
+    // leaving a half-written piece that the resend then duplicates (a torn, unplayable file).
+    try {
+      await appendDurable(file, buf);
+      idx.addPiece(id, buf.length, Date.now());
+    } catch (e) {
+      await fsp.truncate(file, l.bytes).catch(() => {});
+      throw e;
+    }
+    // Keep the sidecar .json current (piece count + bytes) so a rebuilt index can restore an
+    // in-progress file exactly and the Chromebook keeps writing to it. The index holds the
+    // truth, so a sidecar hiccup is logged, not fatal.
+    await writeMeta(idx.bySegment(id)).catch((e) => log(`sidecar ${l.relPath}: ${e.message}`));
     return { bytes: l.bytes + buf.length };
   });
 }
@@ -364,14 +374,23 @@ async function doSync(why) {
     const dateKey = flipDate(day);
     const [hh, mm, ss] = file.slice(0, 8).split('-').map(Number);
     const [y, mo, d] = dateKey.split('-').map(Number);
+    // An in-progress file (.part) whose sidecar knows its Chromebook id and piece count is
+    // re-adopted as 'open', so the Chromebook keeps writing to the same file after a rebuild
+    // instead of having the rest of the class dropped. Bytes past the confirmed size (a piece
+    // written but not yet recorded in the sidecar) are trimmed, like the power-cut recovery.
+    const adopt = f.part && meta.segmentId != null && meta.pieces != null && meta.bytes != null && meta.bytes <= f.size;
+    if (adopt && meta.bytes < f.size) {
+      await fsp.truncate(absOf(rel) + '.part', meta.bytes);
+      log(`RECOVERED ${rel}: trimmed ${f.size - meta.bytes} unconfirmed byte(s) after an index rebuild (they are sent again)`);
+    }
     toAdd.push({
-      relPath: rel, id: f.part ? null : meta.segmentId ?? null, sessionId: meta.sessionId, cabin, dateKey,
+      relPath: rel, id: adopt ? meta.segmentId : (f.part ? null : (meta.segmentId ?? null)), sessionId: meta.sessionId, cabin, dateKey,
       startedAt: meta.startedAt || new Date(y, mo - 1, d, hh, mm, ss).toISOString(), lastChunkAt: Math.round(f.mtimeMs),
       closedAt: f.part ? null : Math.round(f.mtimeMs), durationSec: meta.durationSec ?? null, byClient: !meta.note,
-      note: meta.note || '', bytes: f.size,
-      // the piece count is only trusted when the file still has the size it had when it was written down
-      nextSeq: !f.part && meta.pieces != null && meta.bytes === f.size ? meta.pieces : null,
-      status: f.part ? 'stray' : 'closed', hidden: !!meta.hidden,
+      note: meta.note || '', bytes: adopt ? meta.bytes : f.size,
+      // the piece count is trusted when the file still has the size recorded in its sidecar
+      nextSeq: adopt ? meta.pieces : (!f.part && meta.pieces != null && meta.bytes === f.size ? meta.pieces : null),
+      status: adopt ? 'open' : (f.part ? 'stray' : 'closed'), hidden: !!meta.hidden,
     });
   }
   let added = 0, removed = 0, fixed = 0;
