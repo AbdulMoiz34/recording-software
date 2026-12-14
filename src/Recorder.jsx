@@ -114,14 +114,21 @@ export default function Recorder() {
     else if (!c.mic) setWarn('Microphone not available: your voice is only recorded through the computer\'s sound.');
 
     try {
-      // Mix microphone + computer sound into one audio track
+      // Mix microphone + computer sound into one audio track, and show both on the level meter
       c.audioCtx = new AudioContext();
       const dest = c.audioCtx.createMediaStreamDestination();
       const analyser = c.audioCtx.createAnalyser();
       analyser.fftSize = 256;
-      if (systemAudio) c.audioCtx.createMediaStreamSource(new MediaStream(c.display.getAudioTracks())).connect(dest);
-      if (c.mic) { const src = c.audioCtx.createMediaStreamSource(c.mic); src.connect(dest); src.connect(analyser); }
+      const addSound = (tracks) => { const src = c.audioCtx.createMediaStreamSource(new MediaStream(tracks)); src.connect(dest); src.connect(analyser); };
+      if (systemAudio) addSound(c.display.getAudioTracks());
+      if (c.mic) addSound(c.mic.getAudioTracks());
       c.stream = new MediaStream([...c.display.getVideoTracks(), ...dest.stream.getAudioTracks()]);
+      // Chrome can leave the mixer suspended after the dialogs, or suspend it when the sound
+      // device changes (headphones plugged in or out). A suspended mixer records silence, so
+      // resume it now and again whenever it is suspended while recording.
+      const keepAwake = () => { if (c.audioCtx.state === 'suspended') c.audioCtx.resume().catch(() => {}); };
+      c.audioCtx.onstatechange = keepAwake;
+      keepAwake();
       if (previewRef.current) previewRef.current.srcObject = c.display;
       const buf = new Uint8Array(analyser.frequencyBinCount);
       const tick = () => {
@@ -130,7 +137,7 @@ export default function Recorder() {
         if (levelRef.current) levelRef.current.style.transform = `scaleX(${v})`;
         c.raf = requestAnimationFrame(tick);
       };
-      if (c.mic) tick();
+      if (systemAudio || c.mic) tick();
       // Chrome's own "Stop sharing" button
       c.display.getVideoTracks()[0].addEventListener('ended', () => stop());
       c.sessionId = crypto.randomUUID();
