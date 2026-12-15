@@ -24,10 +24,10 @@ export function Modal({ children, onClose, box = 'padded' }) {
   );
 }
 
-// A message in the page: kind = error | warn | info | ok
+// A message in the page: kind = error | warn | info | ok; action = a button on its right
 const ALERT_ICON = { error: 'x', warn: 'shield', info: 'layers', ok: 'checkCircle' };
-export function Alert({ kind = 'error', icon, children }) {
-  return <div className={'alert ' + kind}><Icon name={icon || ALERT_ICON[kind]} /><span>{children}</span></div>;
+export function Alert({ kind = 'error', icon, children, action }) {
+  return <div className={'alert ' + kind}><Icon name={icon || ALERT_ICON[kind]} /><span>{children}</span>{action}</div>;
 }
 
 // Full page while something loads or waits

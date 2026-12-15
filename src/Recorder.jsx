@@ -4,6 +4,7 @@ import { Uploader } from './uploader.js';
 import { cabinNumber, hms, mb } from './format.js';
 import { api, get, post } from './api.js';
 import { clog } from './clientlog.js';
+import { askNotifications, canAskNotifications, startAlarm, stopAlarm } from './alarm.js';
 import { Alert, Spinner, useAction } from './components.jsx';
 
 // "class": enough to see and hear a video class, small files (default) · "smooth": fluid video
@@ -21,13 +22,16 @@ const saveDevice = (d) => { try { localStorage.setItem(DEVICE_KEY, JSON.stringif
 // Why the pieces wait on this Chromebook (uploader.js: waitReason)
 const WAITING = { drive: 'Admin laptop: drive not connected', full: 'Admin laptop: drive full', network: 'Offline' };
 
-function pickMime() {
-  // VP8 first: lighter to encode, safer on entry-level Chromebooks
-  for (const m of ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm']) {
-    if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
-  }
-  return '';
-}
+// VP8 first: lighter to encode, safer on entry-level Chromebooks. Audio only while the screen is lost.
+const VIDEO_MIMES = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'];
+const AUDIO_MIMES = ['audio/webm;codecs=opus', 'audio/webm'];
+const pickMime = (list) => list.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
+
+// What Chrome is asked for, at Start and at Resume
+const screenOptions = (q) => ({
+  video: { frameRate: q.fps, width: { ideal: 1280 }, height: { ideal: 720 }, displaySurface: 'monitor' },
+  audio: true, systemAudio: 'include', selfBrowserSurface: 'exclude', monitorTypeSurfaces: 'include',
+});
 
 export default function Recorder() {
   const [device, setDevice] = useState(loadDevice);
@@ -41,6 +45,9 @@ export default function Recorder() {
   const [segInfo, setSegInfo] = useState({ index: 0, path: '', startedAt: 0 });
   const [net, setNet] = useState({ queued: 0, pendingBytes: 0, online: true, uploaded: 0 });
   const [saved, setSaved] = useState([]);
+  const [screenLost, setScreenLost] = useState(false);
+  const [previewPaused, setPreviewPaused] = useState(false);
+  const [askAlerts, setAskAlerts] = useState(canAskNotifications);
 
   const r = useRef({});
   const previewRef = useRef(null);
@@ -54,7 +61,7 @@ export default function Recorder() {
     // one uploader for the whole page: it also sends pieces left by an earlier, interrupted recording
     r.current.uploader = new Uploader(setNet);
     r.current.uploader.restore().then((n) => { if (n) { setRestored(n); clog('info', `restored ${n} waiting piece(s) from an earlier recording`); } });
-    return () => { clearTimeout(timer); cleanup(); r.current.uploader?.stop(); };
+    return () => { clearTimeout(timer); cleanup(); stopAlarm(); r.current.uploader?.stop(); };
   }, []);
 
   // Is this Chromebook still set up? (the admin may have asked every Chromebook to enter a new code)
@@ -75,6 +82,7 @@ export default function Recorder() {
   function cleanup() {
     const c = r.current;
     clearTimeout(c.rotateTimer);
+    clearTimeout(c.previewTimer);
     cancelAnimationFrame(c.raf);
     c.display?.getTracks().forEach((t) => t.stop());
     c.mic?.getTracks().forEach((t) => t.stop());
@@ -83,17 +91,15 @@ export default function Recorder() {
   }
 
   async function start() {
-    setError(''); setWarn(''); setSaved([]);
+    stopAlarm();
+    setError(''); setWarn(''); setSaved([]); setScreenLost(false);
     if (!window.isSecureContext || !navigator.mediaDevices?.getDisplayMedia) { setError(insecureMsg); return; }
     setState('starting');
     const c = r.current;
     c.quality = QUALITY[config?.recording?.quality] || QUALITY.class;
     clog('info', 'start: asking for the screen');
     try {
-      c.display = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: c.quality.fps, width: { ideal: 1280 }, height: { ideal: 720 }, displaySurface: 'monitor' },
-        audio: true, systemAudio: 'include', selfBrowserSurface: 'exclude', monitorTypeSurfaces: 'include',
-      });
+      c.display = await navigator.mediaDevices.getDisplayMedia(screenOptions(c.quality));
     } catch (e) {
       clog('info', 'start: screen sharing refused or cancelled: ' + (e?.name || '') + ' ' + (e?.message || ''));
       setState('idle');
@@ -102,7 +108,8 @@ export default function Recorder() {
     }
     const vs = c.display.getVideoTracks()[0]?.getSettings?.() || {};
     const systemAudio = c.display.getAudioTracks().length > 0;
-    clog('info', `start: screen ok (${vs.displaySurface || '?'} ${vs.width}x${vs.height}, system audio: ${systemAudio})`);
+    clog('info', `start: screen ok (${vs.displaySurface || '?'} ${vs.width}x${vs.height}, system audio: ${systemAudio}) · `
+      + `Chromebook: ${navigator.hardwareConcurrency || '?'} cores, ${navigator.deviceMemory || '?'} GB, screen ${screen.width}x${screen.height}`);
     try {
       c.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     } catch (e) {
@@ -116,12 +123,12 @@ export default function Recorder() {
     try {
       // Mix microphone + computer sound into one audio track, and show both on the level meter
       c.audioCtx = new AudioContext();
-      const dest = c.audioCtx.createMediaStreamDestination();
+      const dest = c.dest = c.audioCtx.createMediaStreamDestination();
       const analyser = c.audioCtx.createAnalyser();
       analyser.fftSize = 256;
-      const addSound = (tracks) => { const src = c.audioCtx.createMediaStreamSource(new MediaStream(tracks)); src.connect(dest); src.connect(analyser); };
-      if (systemAudio) addSound(c.display.getAudioTracks());
-      if (c.mic) addSound(c.mic.getAudioTracks());
+      c.addSound = (tracks) => { const src = c.audioCtx.createMediaStreamSource(new MediaStream(tracks)); src.connect(dest); src.connect(analyser); };
+      if (systemAudio) c.addSound(c.display.getAudioTracks());
+      if (c.mic) c.addSound(c.mic.getAudioTracks());
       c.stream = new MediaStream([...c.display.getVideoTracks(), ...dest.stream.getAudioTracks()]);
       // Chrome can leave the mixer suspended after the dialogs, or suspend it when the sound
       // device changes (headphones plugged in or out). A suspended mixer records silence, so
@@ -129,7 +136,7 @@ export default function Recorder() {
       const keepAwake = () => { if (c.audioCtx.state === 'suspended') c.audioCtx.resume().catch(() => {}); };
       c.audioCtx.onstatechange = keepAwake;
       keepAwake();
-      if (previewRef.current) previewRef.current.srcObject = c.display;
+      showPreview(c.display);
       const buf = new Uint8Array(analyser.frequencyBinCount);
       const tick = () => {
         analyser.getByteFrequencyData(buf);
@@ -138,14 +145,16 @@ export default function Recorder() {
         c.raf = requestAnimationFrame(tick);
       };
       if (systemAudio || c.mic) tick();
-      // Chrome's own "Stop sharing" button
-      c.display.getVideoTracks()[0].addEventListener('ended', () => stop());
       c.sessionId = crypto.randomUUID();
       c.sessionStart = Date.now();
       c.segIndex = 0;
-      c.mime = pickMime();
+      c.failures = [];
+      c.lastPiece = 0;
+      c.screenLost = false;
+      c.mime = pickMime(VIDEO_MIMES);
       setElapsed(0);
       startSegment();
+      watchScreen(c.display);
       setState('recording');
       clog('info', `start: recording ${device.cabin} (${c.mime || 'browser default'})`);
     } catch (e) {
@@ -164,15 +173,25 @@ export default function Recorder() {
     const index = ++c.segIndex;
     const { cabin, token } = device;
     // Create the recorder first: if the browser refuses, no empty file is created on the server
-    const rec = new MediaRecorder(c.stream, { mimeType: c.mime, videoBitsPerSecond: c.quality.video, audioBitsPerSecond: c.quality.audio });
+    const mimeType = c.stream.getVideoTracks().length ? c.mime : pickMime(AUDIO_MIMES);
+    const rec = new MediaRecorder(c.stream, { mimeType, videoBitsPerSecond: c.quality.video, audioBitsPerSecond: c.quality.audio });
     setSegInfo({ index, path: '', startedAt });
     c.uploader.push({
       type: 'create', cabin, auth: token, body: { segmentId, sessionId: c.sessionId, startedAt },
       onDone: (d) => setSegInfo((s) => (s.index === index ? { ...s, path: d.path } : s)),
     });
-    rec.onerror = (e) => clog('error', 'MediaRecorder error: ' + (e?.error?.name || '') + ' ' + (e?.error?.message || ''));
+    rec.onerror = (e) => {
+      clog('error', 'MediaRecorder error: ' + (e?.error?.name || '') + ' ' + (e?.error?.message || ''));
+      recorderFailed(rec);
+    };
     let seq = 0;
-    rec.ondataavailable = (e) => { if (e.data.size) c.uploader.push({ type: 'chunk', cabin, auth: token, segmentId, seq: seq++, blob: e.data }); };
+    rec.ondataavailable = (e) => {
+      // a piece is due every 5 s: a longer gap means this Chromebook is overloaded (logged for the admin)
+      const now = Date.now();
+      if (c.lastPiece && now - c.lastPiece > 15_000) clog('warn', `slow Chromebook: ${Math.round((now - c.lastPiece) / 1000)} s between pieces (expected 5 s)`);
+      c.lastPiece = now;
+      if (e.data.size) c.uploader.push({ type: 'chunk', cabin, auth: token, segmentId, seq: seq++, blob: e.data });
+    };
     const stopped = new Promise((res) => {
       rec.onstop = () => {
         const durationSec = (Date.now() - startedAt) / 1000;
@@ -185,13 +204,82 @@ export default function Recorder() {
     });
     rec.start(5000); // one piece every 5 seconds
     c.current = { rec, stopped };
+    clearTimeout(c.rotateTimer);
     c.rotateTimer = setTimeout(rotate, SEGMENT_MS);
   }
 
   function rotate() {
     const old = r.current.current;
     startSegment(); // the new file starts before the old one closes: no gap
-    old.rec.stop();
+    if (old.rec.state !== 'inactive') old.rec.stop();
+  }
+
+  // The live preview shows for a few seconds only: a page showing the screen while the screen is
+  // recorded is a "hall of mirrors" that keeps every frame changing, extra work for the Chromebook.
+  function showPreview(display) {
+    const v = previewRef.current;
+    if (!v) return;
+    v.srcObject = display;
+    setPreviewPaused(false);
+    clearTimeout(r.current.previewTimer);
+    r.current.previewTimer = setTimeout(() => { v.pause(); setPreviewPaused(true); }, 5000);
+  }
+
+  function watchScreen(display) {
+    const track = display.getVideoTracks()[0];
+    track.addEventListener('ended', onScreenLost);
+    if (track.readyState === 'ended') onScreenLost();
+  }
+
+  // On a Chromebook, when any app stops sharing the screen (Teams' "Stop sharing", for example),
+  // ChromeOS stops every screen share at once, this recording's too. Chrome's own "Stop sharing"
+  // does the same. The class is not lost: the voice keeps recording (in its own file), the
+  // teacher is alerted at once, and Resume brings the screen back in a new file.
+  function onScreenLost() {
+    const c = r.current;
+    if (!c.current || c.stopping || c.screenLost) return;
+    c.screenLost = true;
+    clog('warn', `screen recording ended by Chrome (another app stopped sharing, or Stop sharing was pressed): ${device.cabin} continues with the voice only`);
+    c.stream = new MediaStream(c.dest.stream.getAudioTracks());
+    rotate();
+    setScreenLost(true);
+    startAlarm('Screen recording stopped', `${device.label}: go back to LQA Recorder and press Resume.`);
+  }
+
+  async function resume() {
+    const c = r.current;
+    stopAlarm();
+    let display;
+    try {
+      display = await navigator.mediaDevices.getDisplayMedia(screenOptions(c.quality));
+    } catch (e) {
+      clog('info', 'resume: screen sharing cancelled ' + (e?.name || ''));
+      return; // the voice is still recorded; the banner stays
+    }
+    if (!c.current || c.stopping) { display.getTracks().forEach((t) => t.stop()); return; }
+    c.display = display;
+    if (display.getAudioTracks().length) c.addSound(display.getAudioTracks());
+    c.stream = new MediaStream([...display.getVideoTracks(), ...c.dest.stream.getAudioTracks()]);
+    c.screenLost = false;
+    rotate(); // close the voice-only file, continue with the screen
+    watchScreen(display);
+    showPreview(display);
+    setScreenLost(false);
+    clog('info', 'resume: the screen is recorded again');
+  }
+
+  // The browser stopped a file by itself (an encoder error): continue in a new file, and alert the
+  // teacher if it keeps failing.
+  function recorderFailed(rec) {
+    const c = r.current;
+    if (c.current?.rec !== rec || c.stopping) return;
+    c.failures = c.failures.filter((t) => Date.now() - t < 60_000).concat(Date.now());
+    if (c.failures.length < 3) {
+      try { rotate(); return; } catch (e) { clog('error', 'could not continue after the error: ' + (e?.message || e)); }
+    }
+    setError('The Chromebook stopped recording (it may be overloaded). Close other tabs and apps, then press Start again.');
+    startAlarm('Recording stopped', `${device.label}: the Chromebook could not keep recording. Press Start again.`);
+    stop();
   }
 
   async function stop() {
@@ -206,6 +294,8 @@ export default function Recorder() {
     await c.uploader.idle();
     c.current = null;
     c.stopping = false;
+    setScreenLost(false);
+    setPreviewPaused(false);
     setState('idle');
   }
 
@@ -239,6 +329,12 @@ export default function Recorder() {
       {net.authLost && <Alert kind="warn">This Chromebook must enter the academy code again. {net.queued} piece(s) are kept safely on this device and are sent afterwards. <button className="link" disabled={busy} onClick={() => setNeedCode(true)}>Enter the code</button></Alert>}
       {net.storageError && <Alert kind="warn" icon="drive">This Chromebook cannot keep recording pieces (its storage is full or blocked). Pieces are sent straight away, but if the Wi-Fi drops part of the class can be lost. Free some space on this Chromebook.</Alert>}
       {!net.authLost && !net.online && net.lastError && net.queued > 0 && <Alert kind="warn" icon="wifiOff">Not sent yet ({net.lastError}). {net.queued} piece(s) are kept safely on this device and will be sent automatically.</Alert>}
+      {screenLost && (
+        <Alert icon="monitor" action={<button className="btn primary" onClick={resume}>Resume screen recording</button>}>
+          <b>The screen is no longer recorded.</b> Stopping a screen share in another app (Teams) also stops it here on a Chromebook.
+          Your voice is still recorded.
+        </Alert>
+      )}
       {restored > 0 && !busy && (net.queued > 0
         ? <Alert kind="info" icon="wifi">Sending {net.queued} piece(s) of an earlier recording that was interrupted…</Alert>
         : <Alert kind="ok">The earlier interrupted recording was saved on the academy laptop.</Alert>)}
@@ -253,17 +349,21 @@ export default function Recorder() {
                 <span className="rec-dot" />{state === 'starting' ? 'Choose your screen…' : 'Start recording'}
               </button>
             ) : (
-              <button className="btn stop-btn" disabled={state === 'stopping'} onClick={stop}>
+              <button className="btn stop-btn" disabled={state === 'stopping'} onClick={() => { stopAlarm(); stop(); }}>
                 <Icon name="stop" size={16} />{state === 'stopping' ? 'Saving last pieces…' : 'Stop'}
               </button>
             )}
             <p className="tip">In Chrome&apos;s window, choose <b>Entire screen</b> and turn on <b>Also share system audio</b> (the student&apos;s voice).</p>
+            {askAlerts && (
+              <p className="tip"><button className="link" onClick={() => askNotifications().then(() => setAskAlerts(canAskNotifications()))}>Turn on pop-up alerts</button> to be told at once if the recording stops.</p>
+            )}
           </div>
         </section>
 
         <section className="studio">
           <div className={'stage' + (live ? ' live' : '')}>
             <video ref={previewRef} autoPlay muted playsInline />
+            {live && previewPaused && !screenLost && <span className="stage-note">Preview paused to keep the Chromebook fast · still recording</span>}
             {!busy && (
               <div className="stage-empty">
                 <div className="stage-ic"><Icon name="monitor" size={30} /></div>
@@ -272,7 +372,7 @@ export default function Recorder() {
               </div>
             )}
             <div className="stage-top">
-              {state === 'recording' ? <span className="badge rec"><i />REC {hms(elapsed)}</span>
+              {state === 'recording' ? <span className="badge rec"><i />REC {hms(elapsed)}{screenLost ? ' · voice only' : ''}</span>
                 : state === 'stopping' ? <span className="badge saving">Saving…</span>
                 : state === 'starting' ? <span className="badge idle">Waiting for screen…</span>
                 : <span className="badge idle">Ready</span>}

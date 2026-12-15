@@ -145,3 +145,5 @@ code.fp { display: block; margin: 6px 0; word-break: break-all; font-size: 12px;
 .top-notice .alert { margin: 0; }
 .logo-tile { display: block; border-radius: 10px; flex: none; }
 .logo-full { display: block; height: auto; max-width: 100%; margin: 0 auto; }
+.stage-note { position: absolute; left: 14px; bottom: 12px; padding: 5px 10px; border-radius: 8px; background: rgba(12, 24, 32, .78); color: #e5edf1; font-size: 12px; }
+.alert > .btn { margin-left: auto; flex: none; }
