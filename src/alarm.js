@@ -26,7 +26,7 @@ function beep(at, freq) {
   const o = ctx.createOscillator(), g = ctx.createGain();
   o.frequency.value = freq;
   g.gain.setValueAtTime(0.0001, at);
-  g.gain.exponentialRampToValueAtTime(0.5, at + 0.02);
+  g.gain.exponentialRampToValueAtTime(1.0, at + 0.02);
   g.gain.exponentialRampToValueAtTime(0.0001, at + 0.25);
   o.connect(g).connect(ctx.destination);
   o.start(at);

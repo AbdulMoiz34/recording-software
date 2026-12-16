@@ -5,7 +5,6 @@ import Recorder from './Recorder.jsx';
 import Admin from './Admin.jsx';
 import Setup from './Setup.jsx';
 import Settings from './Settings.jsx';
-import System from './System.jsx';
 import { AdminLogin } from './Login.jsx';
 import { get, post } from './api.js';
 import { APP_NAME, initials, tone } from './format.js';
@@ -57,7 +56,7 @@ function RecorderApp({ status, server }) {
 }
 
 // ---- the admin laptop ----
-const routeOf = () => { const r = location.hash.replace('#/', '').split('?')[0]; return ['admin', 'settings', 'system', 'help'].includes(r) ? r : 'admin'; };
+const routeOf = () => { const r = location.hash.replace('#/', '').split('?')[0]; return ['admin', 'settings', 'help'].includes(r) ? r : 'admin'; };
 
 function AdminApp({ status, server }) {
   const [page, setPage] = useState(routeOf());
@@ -98,7 +97,6 @@ function AdminApp({ status, server }) {
   const nav = [
     { id: 'admin', label: 'Dashboard', icon: 'grid' },
     { id: 'settings', label: 'Settings', icon: 'settings' },
-    { id: 'system', label: 'System', icon: 'server' },
     { id: 'help', label: 'Help', icon: 'help' },
   ];
   if (admin === undefined) return <Splash>Loading…</Splash>;
@@ -131,7 +129,6 @@ function AdminApp({ status, server }) {
       <main className="content">
         {page === 'admin' && <Admin />}
         {page === 'settings' && <Settings me={admin} />}
-        {page === 'system' && <System />}
         {page === 'help' && <Help />}
       </main>
     </div>

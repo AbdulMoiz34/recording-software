@@ -233,17 +233,27 @@ export default function Recorder() {
 
   // On a Chromebook, when any app stops sharing the screen (Teams' "Stop sharing", for example),
   // ChromeOS stops every screen share at once, this recording's too. Chrome's own "Stop sharing"
-  // does the same. The class is not lost: the voice keeps recording (in its own file), the
-  // teacher is alerted at once, and Resume brings the screen back in a new file.
+  // does the same. The teacher can either Resume (get screen back) or Stop (end the recording).
+  // If not resumed within 5 minutes, recording stops automatically.
   function onScreenLost() {
     const c = r.current;
     if (!c.current || c.stopping || c.screenLost) return;
     c.screenLost = true;
-    clog('warn', `screen recording ended by Chrome (another app stopped sharing, or Stop sharing was pressed): ${device.cabin} continues with the voice only`);
+    clog('warn', `screen recording ended by Chrome (Stop sharing was pressed or another app stopped sharing): ${device.cabin} continues with the voice only`);
     c.stream = new MediaStream(c.dest.stream.getAudioTracks());
     rotate();
     setScreenLost(true);
-    startAlarm('Screen recording stopped', `${device.label}: go back to LQA Recorder and press Resume.`);
+    startAlarm('Screen sharing stopped', `${device.label}: ChromeOS stopped screen sharing (you may have stopped sharing in another app like Google Meet). Press Resume to continue recording, or Stop to end the class. Recording will stop automatically in 5 minutes if not resumed.`);
+    
+    // Auto-stop after 5 minutes if not resumed
+    clearTimeout(c.autoStopTimer);
+    c.autoStopTimer = setTimeout(() => {
+      if (c.screenLost && c.current && !c.stopping) {
+        clog('info', 'auto-stop: screen not resumed within 5 minutes, stopping recording');
+        setWarn('Recording stopped automatically (screen not resumed within 5 minutes)');
+        stop();
+      }
+    }, 5 * 60 * 1000); // 5 minutes
   }
 
   async function resume() {
