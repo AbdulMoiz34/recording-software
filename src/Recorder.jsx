@@ -452,15 +452,15 @@ function CabinSetup({ current, onDone, onCancel }) {
     <div className="auth">
       <form className="auth-card" onSubmit={submit}>
         <div className="stage-ic"><Icon name="laptop" size={26} /></div>
-        <h1>Set up this Chromebook</h1>
-        <p className="muted">This only needs to be done once. All recordings from this device will be saved under the cabin you enter below.</p>
+        <h1>Set up this device</h1>
+        
         <label className="lbl">
-          Cabin number or label
+          Cabin
           <input
             autoFocus
             value={cabin}
             onChange={handleCabinChange}
-            placeholder="e.g., 08 (Morning) or 08 (Aliyan)"
+            placeholder="e.g., 08 or 08 (Aliyan)"
             maxLength={80}
           />
         </label>
