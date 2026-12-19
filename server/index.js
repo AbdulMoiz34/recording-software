@@ -1,5 +1,3 @@
-// LQA Recorder server, on the academy's admin laptop. Each cabin's Chromebook sends its recording
-// here: EDUCATION_SERVER/recordings/Cabin_NN/DD-MM-YYYY/HH-MM-SS.webm on the chosen drive.
 import './check-node.js';
 import express from 'express';
 import fs from 'node:fs';
@@ -11,11 +9,52 @@ import { ensureCerts } from './certs.js';
 import * as S from './settings.js';
 import * as st from './store.js';
 import * as jobs from './jobs.js';
+import { isPrivateNetwork } from './middleware/network.js';
+import { err } from './middleware/auth.js';
+import adminRoutes from './routes/admin.js';
+import cabinRoutes from './routes/cabins.js';
+import segmentRoutes from './routes/segments.js';
+import recordingRoutes from './routes/recordings.js';
+import settingsRoutes from './routes/settings.js';
+import systemRoutes from './routes/system.js';
+
+// ---- constants ----
 
 const PORT = Number(process.env.PORT || 4000);
 const HTTPS_PORT = Number(process.env.HTTPS_PORT || 4443);
 const VERSION = JSON.parse(fs.readFileSync(path.join(S.APP_ROOT, 'package.json'), 'utf8')).version;
 const STARTED = Date.now();
+const CERT_DIR = path.join(S.DATA_DIR, 'certs');
+const DIST = path.join(S.APP_ROOT, 'dist');
+const PUBLIC_DOCS = new Set(['/teacher-guide.html', '/chromebook-setup.html', '/doc.css']);
+const DRIVE_MISSING = 'The recordings drive is not connected to the admin laptop. Your recording is kept on this device.';
+const DRIVE_FULL = 'The recordings drive is full. Your recording is kept on this device.';
+const ADMIN_HERE_ONLY = 'The administration is only available on the admin laptop or the same private network.';
+const DRIVE_ERRORS = new Set(['ENOENT', 'EIO', 'EACCES', 'EPERM', 'EBUSY', 'ENODEV', 'ENXIO', 'EROFS', 'UNKNOWN']);
+const DEAD_DRIVE = new Set(['EIO', 'ENODEV', 'ENXIO']);
+
+// ---- TLS / certificate management ----
+
+const lanIps = () => Object.values(os.networkInterfaces()).flat()
+  .filter((i) => i && i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.'))
+  .map((i) => i.address).sort();
+
+let IPS = lanIps();
+let tls = null;
+try { tls = ensureCerts(CERT_DIR, IPS, os.hostname(), st.log); } catch (e) { st.log(`HTTPS disabled: ${e.message}`); }
+
+const caFingerprint = () => {
+  try { return new crypto.X509Certificate(fs.readFileSync(tls.caPath)).fingerprint256; } catch { return null; }
+};
+const network = () => ({
+  httpPort: PORT,
+  httpsPort: tls ? HTTPS_PORT : null,
+  caFingerprint: tls ? caFingerprint() : null,
+  urls: tls ? IPS.map((x) => `https://${x}:${HTTPS_PORT}`) : [],
+  certUrls: IPS.map((x) => `http://${x}:${PORT}/ca.crt`),
+});
+
+// ---- app setup ----
 
 st.useStorage(S.get().storagePath);
 
@@ -23,102 +62,54 @@ const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 
-// The administration answers on this laptop itself, AND on the same private network.
-// Two separate checks:
-//   isLocalhost()      → only this machine (127.0.0.1) — used to decide which UI to show
-//   isPrivateNetwork() → this machine + same WiFi — used to allow admin API calls from other laptops
-const isLocalhost = (req) => {
-  const ip = req.socket.remoteAddress || '';
-  return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip);
-};
-const isPrivateNetwork = (req) => {
-  const ip = req.socket.remoteAddress || '';
-  if (['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip)) return true;
-  const ipv4 = ip.replace('::ffff:', '');
-  if (/^192\.168\./.test(ipv4)) return true;
-  if (/^10\./.test(ipv4)) return true;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(ipv4)) return true;
-  return false;
-};
-const isLocal = isPrivateNetwork; // kept for internal middleware that uses isLocal
-const ADMIN_HERE_ONLY = 'The administration is only available on the admin laptop or the same private network.';
+// Shared values used by route handlers via req.app.locals
+app.locals.PORT = PORT;
+app.locals.VERSION = VERSION;
+app.locals.STARTED = STARTED;
+app.locals.network = network;
+
+// Security headers + HTTP → HTTPS redirect for external requests
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  if (req.secure || isLocal(req)) return next();
+  if (req.secure || isPrivateNetwork(req)) return next();
   if (req.method === 'GET' && (req.path === '/ca.crt' || req.path.startsWith('/docs/'))) return next();
   const host = String(req.headers.host || '').replace(/:\d+$/, '');
-  if (!tls || !/^[A-Za-z0-9.\-]+$/.test(host)) return res.status(403).type('text').send('Use the secure address shown on the admin laptop (System page).');
+  if (!tls || !/^[A-Za-z0-9.\-]+$/.test(host)) return res.status(403).type('text').send('Use the secure address shown on the admin laptop.');
   res.redirect(308, `https://${host}:${HTTPS_PORT}${req.originalUrl}`);
 });
 
-const cfg = () => S.get();
-const ip = (req) => req.socket.remoteAddress || '?';
-const err = (res, code, msg) => res.status(code).json({ error: msg });
-const DRIVE_MISSING = 'The recordings drive is not connected to the admin laptop. Your recording is kept on this device.';
-const DRIVE_FULL = 'The recordings drive is full. Your recording is kept on this device.';
-const SETUP_HERE_ONLY = 'Run the setup on the admin laptop itself.';
-const BAD_CODE = 'The academy code needs 4 to 20 letters or digits.';
-const validCode = (c) => /^[A-Za-z0-9]{4,20}$/.test(String(c || ''));
-const dateParam = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? v : ''); // ?date=2026-12-11
+// ---- routes ----
 
-function needAdmin(req, res, next) {
-  if (!isLocal(req)) return err(res, 403, ADMIN_HERE_ONLY); // even with a valid, copied cookie
-  const a = S.currentAdmin(req);
-  if (!a) return err(res, 401, 'Please sign in as administrator.');
-  req.admin = a;
-  next();
-}
-function needCabin(req, res, next) {
-  const c = S.cabinFrom(req);
-  if (!c) return err(res, 401, 'This Chromebook is not set up yet: enter the cabin number and the academy code.');
-  req.cabin = c;
-  next();
-}
-function needStorage(_req, res, next) {
-  if (st.available || st.retryStorage()) return next();
-  return err(res, 503, DRIVE_MISSING);
-}
-// Before the setup, only this laptop may use these routes: nobody on the network can take a new install over.
-function setupOrAdmin(req, res, next) {
-  if (!cfg().configured) return isLocal(req) ? next() : err(res, 403, SETUP_HERE_ONLY);
-  return needAdmin(req, res, next);
-}
-app.get('/api/status', (req, res) => {
-  // Port 4000 = admin interface, port 4443 = recorder (Chromebooks/laptops)
-  const isAdminPort = req.socket.localPort === PORT;
-  res.json({ configured: cfg().configured, schoolName: cfg().school.name, version: VERSION, admin: isAdminPort });
+app.use('/api/admin', adminRoutes);
+app.use('/api/cabin', cabinRoutes);
+app.use('/api/segments', segmentRoutes);
+app.use('/api/recordings', recordingRoutes);
+app.use('/api/settings', settingsRoutes);
+app.use('/api', systemRoutes);
+
+// CA certificate download (plain HTTP, before HTTPS is set up on a new Chromebook)
+app.get('/ca.crt', (_req, res) => {
+  if (!tls) return res.status(404).end();
+  res.setHeader('Content-Type', 'application/x-x509-ca-cert');
+  res.setHeader('Content-Disposition', 'attachment; filename="lqa-recorder-ca.crt"');
+  res.sendFile(tls.caPath);
 });
 
-const logBudget = new Map();
-app.post('/api/client-log', (req, res) => {
-  const now = Date.now(), b = logBudget.get(ip(req));
-  if (b && now - b.since < 60_000 && b.n >= 60) return res.status(429).json({ ok: false });
-  if (!b || now - b.since >= 60_000) { if (logBudget.size > 1000) logBudget.clear(); logBudget.set(ip(req), { since: now, n: 1 }); } else b.n++;
-  const { level = 'info', msg = '', ua = '' } = req.body || {};
-  const flat = (v, n) => String(v).replace(/[\r\n]+/g, ' ').slice(0, n);
-  st.appendLog('client.log', `${flat(level, 10).toUpperCase()} ${ip(req)} ${flat(msg, 2000)}${level === 'error' ? ' | ' + flat(ua, 200) : ''}`);
-  res.json({ ok: true });
-});
-
-app.get('/api/public', (_req, res) => res.json({ schoolName: cfg().school.name, recording: cfg().recording }));
-app.get('/api/drives', setupOrAdmin, async (_req, res) => res.json({ drives: await st.listDrives(), current: cfg().storagePath }));
-app.post('/api/check-folder', setupOrAdmin, async (req, res) => res.json(await st.checkFolder(String(req.body?.path || '').trim())));
-
+// First-time setup (private network only)
 app.post('/api/setup', async (req, res) => {
-  if (cfg().configured) return err(res, 409, 'LQA Recorder is already set up.');
-  if (!isLocal(req)) return err(res, 403, SETUP_HERE_ONLY);
+  if (S.get().configured) return err(res, 409, 'LQA Recorder is already set up.');
+  if (!isPrivateNetwork(req)) return err(res, 403, 'Run the setup on the admin laptop itself.');
   const b = req.body || {};
   const schoolName = String(b.schoolName || '').trim();
   const storagePath = String(b.storagePath || '').trim();
   if (!schoolName) return err(res, 400, 'Enter the name of the academy.');
   const problem = S.credentialsProblem(b.admin?.username, b.admin?.password);
   if (problem) return err(res, 400, problem);
-  if (!validCode(b.academyCode)) return err(res, 400, BAD_CODE);
+  if (!/^[A-Za-z0-9]{4,20}$/.test(String(b.academyCode || ''))) return err(res, 400, 'The academy code needs 4 to 20 letters or digits.');
   const folder = await st.checkFolder(storagePath, { create: true });
   if (!folder.ok) return err(res, 400, 'Storage folder: ' + folder.error);
-
   const admin = S.newAdmin(b.admin);
   S.update((s) => {
     s.school.name = schoolName;
@@ -132,268 +123,42 @@ app.post('/api/setup', async (req, res) => {
   S.setSession(req, res, admin.id);
   res.json({ ok: true });
 });
-app.post('/api/admin/login', (req, res) => {
-  if (!isPrivateNetwork(req)) { st.log(`ADMIN sign-in refused from ${ip(req)} (not on private network)`); return err(res, 403, ADMIN_HERE_ONLY); }
-  const key = 'admin:' + ip(req);
-  const wait = S.blocked(key);
-  if (wait) return err(res, 429, `Too many attempts. Try again in ${wait} seconds.`);
-  const username = S.cleanUsername(req.body?.username);
-  const a = cfg().admins.find((x) => x.username === username);
-  if (!a || !S.verify(req.body?.password, a.hash)) { S.failed(key); st.log(`ADMIN sign-in failed for "${username}"`); return err(res, 401, 'Wrong username or password.'); }
-  S.succeeded(key);
-  S.setSession(req, res, a.id);
-  st.log(`ADMIN sign-in: ${a.username}`);
-  res.json({ ok: true, admin: { id: a.id, username: a.username, name: a.name } });
-});
-app.post('/api/admin/logout', (_req, res) => { S.clearSession(res); res.json({ ok: true }); });
-app.get('/api/admin/me', needAdmin, (req, res) => res.json({ id: req.admin.id, username: req.admin.username, name: req.admin.name }));
 
-app.post('/api/cabin/join', (req, res) => {
-  const key = 'join:' + ip(req), all = 'join-all';
-  const wait = Math.max(S.blocked(key), S.blocked(all));
-  if (wait) return err(res, 429, `Too many wrong codes. Try again in ${wait} seconds.`);
-  
-  const userInput = String(req.body?.cabin || '').trim();
-  if (!userInput) return err(res, 400, 'Enter the cabin number or label (e.g., 08 or 08 (Morning)).');
-  
-  const identifier = S.cabinIdentifier(userInput);
-  if (!identifier) return err(res, 400, 'Invalid cabin number (must be 1-999).');
-  
-  if (!S.verify(String(req.body?.code || ''), cfg().academyCode)) { 
-    S.failed(key); 
-    S.failed(all, 30); 
-    return err(res, 401, 'Wrong academy code. Ask the administrator.'); 
-  }
-  
-  S.succeeded(key);
-  const label = S.cabinLabel(userInput);
-  
-  st.log(`CABIN set up: ${identifier} (label: "${label}") on ${ip(req)}`);
-  
-  res.json({ 
-    ok: true, 
-    cabin: identifier,
-    label: label,
-    token: S.cabinToken(identifier)
-  });
-});
-app.get('/api/cabin/me', needCabin, (req, res) => res.json({ cabin: req.cabin, label: S.cabinLabel(req.cabin) }));
-app.post('/api/segments', needCabin, needStorage, async (req, res) => {
-  const { segmentId, sessionId, startedAt } = req.body || {};
-  if (!segmentId) return err(res, 400, 'missing fields');
-  const known = st.findRecording(String(segmentId));
-  if (known) return res.json({ segmentId, path: 'recordings/' + known.relPath, nextSeq: known.nextSeq });
-  const sentAt = Number(req.headers['x-client-time']);
-  const skew = Number.isFinite(sentAt) && Math.abs(Date.now() - sentAt) > 120_000 && Math.abs(Date.now() - sentAt) < 365 * 86400e3 ? Date.now() - sentAt : 0;
-  const when = (Number.isFinite(Number(startedAt)) ? Number(startedAt) : Date.parse(startedAt)) + skew;
-  const plausible = Number.isFinite(when) && when > Date.now() - 30 * 86400e3 && when < Date.now() + 10 * 60e3;
-  const l = await st.createRecording({ id: String(segmentId), sessionId, cabin: req.cabin, when: new Date(plausible ? when : Date.now()) });
-  res.json({ segmentId, path: 'recordings/' + l.relPath, nextSeq: 0 });
+// Media file serving (recordings playback)
+app.use('/media', (req, res, next) => {
+  express.static(st.P.rec, {
+    setHeaders: (r, p) => { if (/\.webm(\.part)?$/.test(p)) r.setHeader('Content-Type', 'video/webm'); },
+  })(req, res, next);
 });
 
-app.post('/api/segments/:id/chunks/:seq', needCabin, needStorage, express.raw({ type: '*/*', limit: '100mb' }), async (req, res) => {
-  const seq = Number(req.params.seq);
-  if (!Number.isInteger(seq) || seq < 0) return err(res, 400, 'bad piece number');
-  if (!Buffer.isBuffer(req.body) || !req.body.length) return err(res, 400, 'empty piece');
-  const l = st.findRecording(req.params.id);
-  const r = l && l.cabin === req.cabin ? await st.addChunk(l.id, seq, req.body) : { unknown: true };
-  const why = !l ? 'unknown recording' : l.cabin !== req.cabin ? `recording belongs to ${l.cabin}`
-    : r.unknown ? 'piece count unknown (index rebuilt)' : r.outOfOrder ? `piece ${r.expected} never arrived` : '';
-  if (why) {
-    await st.saveOrphan(req.params.id, seq, req.body, req.cabin, why);
-    return res.json({ ok: true, orphaned: true });
-  }
-  res.json({ ok: true, ...r });
+// Docs: public guides are available to all devices; admin docs require private network
+app.use('/docs', (req, res, next) => {
+  return isPrivateNetwork(req) || PUBLIC_DOCS.has(req.path)
+    ? next()
+    : err(res, 403, ADMIN_HERE_ONLY);
+}, express.static(path.join(S.APP_ROOT, 'docs')));
+
+// Frontend SPA
+app.use(express.static(DIST, {
+  setHeaders: (res, p) => { if (p.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); },
+}));
+app.get('/{*any}', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(path.join(DIST, 'index.html'));
 });
 
-app.post('/api/segments/:id/finish', needCabin, needStorage, async (req, res) => {
-  const l = st.findRecording(req.params.id);
-  if (!l) return res.json({ ok: true, alreadyFinished: true });
-  if (l.cabin !== req.cabin) { st.log(`IGNORED finish of ${req.params.id} sent by ${req.cabin}`); return res.json({ ok: true, ignored: true }); }
-  const d = req.body?.durationSec;
-  res.json({ ok: true, path: await st.finishRecording(l.id, d == null ? null : Number(d) || 0, d == null ? 'recovered after an interruption' : '') });
-});
+// ---- error handler ----
 
-app.get('/api/recordings', needAdmin, (req, res) => {
-  const q = req.query;
-  const limit = Math.max(1, Math.min(500, Number(q.limit) || 50));
-  const offset = Math.max(0, Number(q.offset) || 0);
-  const hidden = ['visible', 'all', 'only'].includes(q.hidden) ? q.hidden : 'visible';
-  res.json(st.listRecordings({ cabin: S.cabinName(q.cabin) || '', dateKey: dateParam(q.date), hidden }, limit, offset));
-});
-
-app.get('/api/cabins/day', needAdmin, (req, res) => {
-  const dateKey = dateParam(req.query.date) || st.todayKey();
-  res.json({ date: dateKey, cabins: st.daySummary(dateKey) });
-});
-
-app.post('/api/recordings/rescan', needAdmin, needStorage, async (req, res) => {
-  const r = await st.syncIndex(`requested by ${req.admin.username}`);
-  res.json({ ok: true, ...r });
-});
-
-const liveView = (l) => ({
-  cabin: l.cabin, path: 'recordings/' + l.relPath + '.part', file: l.relPath.split('/').pop(),
-  bytes: l.bytes, startedAt: l.startedAt, secondsSinceLastChunk: Math.round((Date.now() - l.lastChunkAt) / 1000),
-});
-app.get('/api/live', needAdmin, (_req, res) => res.json(st.liveRecordings().map(liveView)));
-
-app.get('/api/storage', needAdmin, async (_req, res) => {
-  const s = st.stats() || { count: 0, used: 0, cabins: 0, timedSec: 0, timedBytes: 0 };
-  const disk = st.available ? await st.diskSpace(st.P.root) : null;
-  res.json({
-    root: st.P.root, used: s.used, count: s.count, cabins: s.cabins, freeOnDisk: disk?.free ?? null, capacity: disk?.total ?? null,
-    recordedHours: s.timedSec / 3600, bytesPerHour: s.timedSec ? (s.timedBytes / s.timedSec) * 3600 : null,
-    driveMissing: !st.available, indexing: st.indexing,
-  });
-});
-
-app.post('/api/recordings/hide', needAdmin, needStorage, async (req, res) => {
-  const abs = st.resolveRecording(req.body?.path);
-  if (!abs) return err(res, 404, 'not found');
-  const hide = req.body?.hidden !== false;
-  if (!(await st.setHidden(abs, hide))) return err(res, 404, 'not found');
-  st.log(`${hide ? 'HIDE' : 'SHOW'} ${req.body.path} (by ${req.admin.username})`);
-  res.json({ ok: true });
-});
-
-app.post('/api/recordings/delete', needAdmin, needStorage, async (req, res) => {
-  const abs = st.resolveRecording(req.body?.path);
-  if (!abs) return err(res, 404, 'not found');
-  if (st.liveRecordings().some((l) => st.partPath(l) === abs)) return err(res, 409, 'This file is being recorded right now.');
-  await st.moveToTrash(abs, `DELETE (by ${req.admin.username})`);
-  res.json({ ok: true });
-});
-
-app.use('/media', needAdmin, (req, res, next) => express.static(st.P.rec, {
-  setHeaders: (r, p) => { if (/\.webm(\.part)?$/.test(p)) r.setHeader('Content-Type', 'video/webm'); },
-})(req, res, next));
-app.get('/api/settings', needAdmin, (_req, res) => res.json(S.publicSettings()));
-
-app.put('/api/settings/general', needAdmin, (req, res) => {
-  const b = req.body || {};
-  S.update((s) => {
-    if (b.schoolName != null && String(b.schoolName).trim()) s.school.name = String(b.schoolName).trim();
-    if (['class', 'smooth'].includes(b.recording?.quality)) s.recording.quality = b.recording.quality;
-  });
-  st.log(`SETTINGS updated by ${req.admin.username}`);
-  res.json(S.publicSettings());
-});
-
-app.put('/api/settings/academy-code', needAdmin, (req, res) => {
-  if (!validCode(req.body?.code)) return err(res, 400, BAD_CODE);
-  S.update((s) => { s.academyCode = S.hash(String(req.body.code)); if (req.body.disconnect) s.codeVersion = (s.codeVersion || 0) + 1; });
-  st.log(`ACADEMY CODE changed by ${req.admin.username}${req.body.disconnect ? ' — every Chromebook must enter it again' : ''}`);
-  res.json({ ok: true });
-});
-
-app.put('/api/settings/storage', needAdmin, async (req, res) => {
-  const target = String(req.body?.path || '').trim();
-  if (st.liveRecordings().length) return err(res, 409, 'A cabin is recording. Change the folder when nobody is recording.');
-  const check = await st.checkFolder(target, { create: true });
-  if (!check.ok) return err(res, 400, check.error);
-  const before = st.P.root;
-  st.setStorage(target);
-  st.log(`STORAGE changed from ${before} to ${st.P.root} by ${req.admin.username}`);
-  res.json(S.publicSettings());
-});
-
-app.put('/api/settings/backup', needAdmin, async (req, res) => {
-  const enabled = !!req.body?.enabled;
-  const p = String(req.body?.path || '').trim();
-  if (enabled) {
-    const check = await st.checkFolder(p, { create: true });
-    if (!check.ok) return err(res, 400, check.error);
-    if (st.isInside(p, st.P.root)) return err(res, 400, jobs.BACKUP_INSIDE);
-  }
-  S.update((s) => { s.backup = { enabled, path: enabled ? path.resolve(p) : s.backup.path }; });
-  st.log(`BACKUP ${enabled ? 'enabled → ' + p : 'disabled'} by ${req.admin.username}`);
-  if (enabled) jobs.runBackup();
-  res.json(S.publicSettings());
-});
-app.post('/api/backup/run', needAdmin, async (_req, res) => res.json(await jobs.runBackup()));
-
-app.post('/api/admins', needAdmin, (req, res) => {
-  const b = req.body || {};
-  const problem = S.credentialsProblem(b.username, b.password);
-  if (problem) return err(res, 400, problem);
-  const a = S.newAdmin(b);
-  if (cfg().admins.some((x) => x.username === a.username)) return err(res, 409, 'This username already exists.');
-  S.update((s) => s.admins.push(a));
-  st.log(`ADMIN added: ${a.username} by ${req.admin.username}`);
-  res.json({ ok: true });
-});
-app.put('/api/admins/:id/password', needAdmin, (req, res) => {
-  const a = cfg().admins.find((x) => x.id === req.params.id);
-  if (!a) return err(res, 404, 'not found');
-  const problem = S.credentialsProblem(a.username, req.body?.password);
-  if (problem) return err(res, 400, problem);
-  S.update(() => { a.hash = S.hash(req.body.password); S.endSessions(a); }); // signed out everywhere
-  if (a.id === req.admin.id) S.setSession(req, res, a.id); // …except here
-  st.log(`ADMIN password changed: ${a.username} by ${req.admin.username}`);
-  res.json({ ok: true });
-});
-app.delete('/api/admins/:id', needAdmin, (req, res) => {
-  const a = cfg().admins.find((x) => x.id === req.params.id);
-  if (!a) return err(res, 404, 'not found');
-  if (a.id === req.admin.id) return err(res, 400, 'You cannot delete your own account.');
-  S.update((s) => { s.admins = s.admins.filter((x) => x.id !== a.id); });
-  st.log(`ADMIN removed: ${a.username} by ${req.admin.username}`);
-  res.json({ ok: true });
-});
-const CERT_DIR = path.join(S.DATA_DIR, 'certs');
-
-const lanIps = () => Object.values(os.networkInterfaces()).flat()
-  .filter((i) => i && i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.'))
-  .map((i) => i.address).sort();
-let IPS = lanIps();
-let tls = null;
-try { tls = ensureCerts(CERT_DIR, IPS, os.hostname(), st.log); } catch (e) { st.log(`HTTPS disabled: ${e.message}`); }
-
-app.get('/ca.crt', (_req, res) => {
-  if (!tls) return res.status(404).end();
-  res.setHeader('Content-Type', 'application/x-x509-ca-cert');
-  res.setHeader('Content-Disposition', 'attachment; filename="lqa-recorder-ca.crt"');
-  res.sendFile(tls.caPath);
-});
-
-const caFingerprint = () => { try { return new crypto.X509Certificate(fs.readFileSync(tls.caPath)).fingerprint256; } catch { return null; } };
-const network = () => ({
-  httpPort: PORT, httpsPort: tls ? HTTPS_PORT : null, caFingerprint: tls ? caFingerprint() : null,
-  urls: tls ? IPS.map((x) => `https://${x}:${HTTPS_PORT}`) : [],
-  certUrls: IPS.map((x) => `http://${x}:${PORT}/ca.crt`),
-});
-app.get('/api/network', needAdmin, (_req, res) => res.json(network()));
-
-app.get('/api/system', needAdmin, async (_req, res) => {
-  const disk = st.available ? await st.diskSpace(st.P.root) : null;
-  const s = st.stats();
-  res.json({
-    version: VERSION, hostname: os.hostname(), uptimeSec: Math.round((Date.now() - STARTED) / 1000),
-    storage: { path: st.P.root, connected: st.available, ...disk }, backup: { ...cfg().backup, ...jobs.status.backup },
-    trash: { days: jobs.TRASH_DAYS, ...jobs.status.trash }, network: network(),
-    lastRecording: s?.lastSaved || null,
-    live: st.liveRecordings().length,
-    index: { available: st.available, building: st.indexing, lastSync: st.lastSync() || null },
-    dataFolder: S.DATA_DIR,
-  });
-});
-const DIST = path.join(S.APP_ROOT, 'dist');
-const PUBLIC_DOCS = new Set(['/teacher-guide.html', '/chromebook-setup.html', '/doc.css']);
-app.use('/docs', (req, res, next) => (isLocal(req) || PUBLIC_DOCS.has(req.path) ? next() : err(res, 403, ADMIN_HERE_ONLY)), express.static(path.join(S.APP_ROOT, 'docs')));
-app.use(express.static(DIST, { setHeaders: (res, p) => { if (p.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); } }));
-app.get('/{*any}', (_req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(DIST, 'index.html')); });
-
-const DRIVE_ERRORS = new Set(['ENOENT', 'EIO', 'EACCES', 'EPERM', 'EBUSY', 'ENODEV', 'ENXIO', 'EROFS', 'UNKNOWN']);
-const DEAD_DRIVE = new Set(['EIO', 'ENODEV', 'ENXIO']);
 app.use((e, req, res, _next) => {
   if (res.headersSent) return st.log(`ERROR after reply ${req.method} ${req.path}: ${e.message}`);
   if (e.type === 'entity.parse.failed') return err(res, 400, 'Invalid request.');
   if (e.type === 'entity.too.large') return err(res, 413, 'This piece is too large.');
-  const sqlite = e.code === 'ERR_SQLITE_ERROR' ? e.errcode & 0xff : 0; // SQLite primary result code
-  if (e.code === 'ENOSPC' || sqlite === 13) { st.log(`DRIVE FULL ${req.method} ${req.path}`); return err(res, 507, DRIVE_FULL); }
-  if (DRIVE_ERRORS.has(e.code) || sqlite === 10 || sqlite === 14) { // 10 I/O error, 14 cannot open
-    // the drive answers with errors (unplugged and back): reopen it; otherwise: is it still there?
+  const sqlite = e.code === 'ERR_SQLITE_ERROR' ? e.errcode & 0xff : 0;
+  if (e.code === 'ENOSPC' || sqlite === 13) {
+    st.log(`DRIVE FULL ${req.method} ${req.path}`);
+    return err(res, 507, DRIVE_FULL);
+  }
+  if (DRIVE_ERRORS.has(e.code) || sqlite === 10 || sqlite === 14) {
     if (sqlite || DEAD_DRIVE.has(e.code)) st.dropStorage('stopped answering'); else st.checkDrive();
     st.log(`STORAGE ERROR ${req.method} ${req.path}: ${e.code} ${e.message}`);
     return err(res, 503, DRIVE_MISSING);
@@ -402,8 +167,12 @@ app.use((e, req, res, _next) => {
   err(res, 500, 'Server error: ' + e.message);
 });
 
+// ---- process guards ----
+
 process.on('uncaughtException', (e) => { st.log(`UNCAUGHT ${e.stack || e}`); process.exit(1); });
 process.on('unhandledRejection', (e) => st.log(`UNHANDLED ${e?.stack || e}`));
+
+// ---- start servers ----
 
 if (process.argv.includes('--check')) {
   console.log(`CHECK OK: LQA Recorder ${VERSION} on Node ${process.version}`);
@@ -412,7 +181,8 @@ if (process.argv.includes('--check')) {
 
 const httpServer = app.listen(PORT, '0.0.0.0', (e) => {
   if (e) return;
-  st.log(`LQA Recorder ${VERSION} ready${cfg().configured ? ` for "${cfg().school.name}"` : ' — open http://localhost:' + PORT + ' to set it up'}`);
+  const configured = S.get().configured;
+  st.log(`LQA Recorder ${VERSION} ready${configured ? ` for "${S.get().school.name}"` : ' — open http://localhost:' + PORT + ' to set it up'}`);
   st.log(`  Storage folder : ${st.P.root}`);
   st.log(`  On this laptop : http://localhost:${PORT}`);
 });
@@ -420,13 +190,15 @@ httpServer.on('error', (e) => { st.log(`Cannot start on port ${PORT}: ${e.messag
 
 let httpsServer = null;
 function startHttps() {
-  httpsServer = https.createServer({ key: tls.key, cert: tls.cert }, app).listen(HTTPS_PORT, '0.0.0.0', () => {
-    for (const x of IPS) st.log(`  Chromebooks    : https://${x}:${HTTPS_PORT}`);
-  });
+  httpsServer = https.createServer({ key: tls.key, cert: tls.cert }, app)
+    .listen(HTTPS_PORT, '0.0.0.0', () => {
+      for (const x of IPS) st.log(`  Devices        : https://${x}:${HTTPS_PORT}`);
+    });
   httpsServer.on('error', (e) => st.log(`HTTPS port ${HTTPS_PORT} unavailable: ${e.message}`));
 }
 if (tls) startHttps();
 
+// Certificate renewal and IP change detection (every 60 seconds)
 setInterval(() => {
   const now = lanIps();
   const moved = now.join() !== IPS.join();
@@ -440,5 +212,8 @@ setInterval(() => {
   } catch (e) { st.log(`Certificate renewal failed: ${e.message}`); }
 }, 60_000);
 
+// Background jobs: backup + trash cleanup
 jobs.startJobs();
+
+// Drive health check (every 5 seconds)
 setInterval(() => st.watchDrive(), 5000);
