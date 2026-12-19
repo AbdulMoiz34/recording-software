@@ -1,5 +1,3 @@
-// Alert for an interrupted recording. The teacher is usually in another tab (the class app), so
-// it beeps, puts a warning in the tab title and, if allowed, shows a system notification.
 let ctx = null, note = null, title = null;
 
 export function startAlarm(heading, text) {
@@ -7,19 +5,18 @@ export function startAlarm(heading, text) {
   title = document.title;
   document.title = '⚠ ' + heading;
   try {
-    // Beeps are scheduled on the audio clock, so they keep their rhythm in a background tab:
-    // every 4 s for 2 minutes, then every 30 s, for 10 minutes at most.
     ctx = new AudioContext();
     ctx.resume().catch(() => {});
     const t0 = ctx.currentTime + 0.05;
+    // beep every 4 s for the first 2 minutes, then every 30 s, for up to 10 minutes
     for (let i = 0, t = 0; t < 600; t += i++ < 30 ? 4 : 30) { beep(t0 + t, 880); beep(t0 + t + 0.3, 660); }
-  } catch { /* no sound device */ }
+  } catch { /* no audio device */ }
   try {
     if (Notification.permission === 'granted') {
       note = new Notification(heading, { body: text, requireInteraction: true, tag: 'lqa-alarm' });
       note.onclick = () => { window.focus(); note?.close(); };
     }
-  } catch { /* notifications not available */ }
+  } catch { /* notifications not supported */ }
 }
 
 function beep(at, freq) {
@@ -42,6 +39,5 @@ export function stopAlarm() {
   title = null;
 }
 
-// Asked once, from a click: lets the alarm also show a system notification over other apps
 export const canAskNotifications = () => typeof Notification !== 'undefined' && Notification.permission === 'default';
 export const askNotifications = () => Notification.requestPermission().catch(() => {});

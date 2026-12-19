@@ -12,14 +12,14 @@ const QUALITY = {
   class: { fps: 5, video: 250_000, audio: 48_000 },
   smooth: { fps: 15, video: 1_000_000, audio: 64_000 },
 };
-const SEGMENT_MS = 30 * 60_000;
+const SEGMENT_MS = 30 * 60_000; // split into a new file every 30 minutes
 const DEVICE_KEY = 'tl-cabin';
-const insecureMsg = 'Screen recording needs the secure address (https://…:4443). Ask the administrator: it is shown in System → Connect a Chromebook.';
+const insecureMsg = 'This page needs the secure address (https://…:4443) to record your screen. Ask your administrator for the correct link.';
 
 const loadDevice = () => { try { return JSON.parse(localStorage.getItem(DEVICE_KEY)) || null; } catch { return null; } };
 const saveDevice = (d) => { try { localStorage.setItem(DEVICE_KEY, JSON.stringify(d)); } catch {} };
 
-const WAITING = { drive: 'Admin laptop: drive not connected', full: 'Admin laptop: drive full', network: 'Offline' };
+const WAITING = { drive: 'Admin laptop: storage drive not connected', full: 'Admin laptop: storage drive is full', network: 'No internet — waiting for Wi-Fi' };
 
 const VIDEO_MIMES = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'];
 const AUDIO_MIMES = ['audio/webm;codecs=opus', 'audio/webm'];
@@ -98,7 +98,7 @@ export default function Recorder() {
     } catch (e) {
       clog('info', 'start: screen sharing refused or cancelled: ' + (e?.name || '') + ' ' + (e?.message || ''));
       setState('idle');
-      setError('Screen sharing was cancelled. Press Start and choose "Entire screen".');
+      setError('Screen sharing was cancelled. Press Start and choose "Entire screen" to try again.');
       return;
     }
     const vs = c.display.getVideoTracks()[0]?.getSettings?.() || {};
@@ -110,10 +110,9 @@ export default function Recorder() {
     } catch (e) {
       clog('info', 'start: microphone refused: ' + (e?.name || ''));
     }
-    // The student's voice comes through the Chromebook's sound (system audio)
-    if (!systemAudio && !c.mic) setWarn('No sound is recorded: allow the microphone, and turn on "Also share system audio" in Chrome\'s window.');
-    else if (!systemAudio) setWarn('The student\'s voice may be missing: next time, turn on "Also share system audio" in Chrome\'s window.');
-    else if (!c.mic) setWarn('Microphone not available: your voice is only recorded through the computer\'s sound.');
+    if (!systemAudio && !c.mic) setWarn('No audio is being recorded. Please allow the microphone and turn on "Also share system audio" in Chrome\'s sharing window.');
+    else if (!systemAudio) setWarn('Student voices may not be recorded. Next time, turn on "Also share system audio" in Chrome\'s sharing window.');
+    else if (!c.mic) setWarn('Your microphone is not available. Your voice is only captured through the computer\'s system audio.');
 
     try {
       // Mix microphone + computer sound into one audio track, and show both on the level meter
@@ -154,7 +153,7 @@ export default function Recorder() {
       cleanup();
       c.current = null;
       setState('idle');
-      setError('Recording could not start: ' + (e?.message || e) + '. The details were saved on the server.');
+      setError('Recording could not start: ' + (e?.message || e) + '. Details have been logged on the server.');
     }
   }
 
@@ -223,17 +222,19 @@ export default function Recorder() {
     const c = r.current;
     if (!c.current || c.stopping || c.screenLost) return;
     c.screenLost = true;
-    clog('warn', `screen recording ended by Chrome (Stop sharing was pressed or another app stopped sharing): ${device.cabin} continues with the voice only`);
+    clog('warn', `screen share ended (Stop sharing pressed or another app took over): ${device.cabin} continuing with audio only`);
     c.stream = new MediaStream(c.dest.stream.getAudioTracks());
     rotate();
     setScreenLost(true);
-    startAlarm('Screen sharing stopped', `${device.label}: ChromeOS stopped screen sharing (you may have stopped sharing in another app like Google Meet). Press Resume to continue recording, or Stop to end the class. Recording will stop automatically in 5 minutes if not resumed.`);
-    
+    startAlarm(
+      'Screen sharing stopped',
+      `${device.label}: Your screen is no longer being recorded. This can happen when you end a Google Meet or Teams call. Press "Resume screen recording" to continue — your voice is still being recorded in the meantime. If you do not resume within 5 minutes, the recording will stop automatically.`
+    );
     clearTimeout(c.autoStopTimer);
     c.autoStopTimer = setTimeout(() => {
       if (c.screenLost && c.current && !c.stopping) {
-        clog('info', 'auto-stop: screen not resumed within 5 minutes, stopping recording');
-        setWarn('Recording stopped automatically (screen not resumed within 5 minutes)');
+        clog('info', 'auto-stop: screen not resumed within 5 minutes');
+        setWarn('Recording stopped automatically because the screen was not resumed within 5 minutes.');
         stop();
       }
     }, 5 * 60 * 1000);
@@ -247,21 +248,20 @@ export default function Recorder() {
     try {
       display = await navigator.mediaDevices.getDisplayMedia(screenOptions(c.quality));
     } catch (e) {
-      clog('info', 'resume: screen sharing cancelled ' + (e?.name || ''));
+      clog('info', 'resume: cancelled by teacher (' + (e?.name || '') + ')');
       return;
     }
     if (!c.current || c.stopping) { display.getTracks().forEach((t) => t.stop()); return; }
 
-    // Stop old display tracks cleanly
+    // Clean up the previous screen share
     c.display?.getTracks().forEach((t) => t.stop());
     c.display = display;
 
-    // Add new screen audio into the existing mixer
+    // Feed new screen audio into the existing audio mixer
     if (display.getAudioTracks().length) c.addSound(display.getAudioTracks());
 
-    // Replace only the video track in the existing stream so the
-    // current MediaRecorder keeps writing to the same segment file.
-    // Calling rotate() here would open a new file - which is wrong.
+    // Swap the video track inside the existing MediaStream so the same
+    // segment file keeps recording — no new file is opened on resume.
     const oldVideo = c.stream.getVideoTracks()[0];
     if (oldVideo) { c.stream.removeTrack(oldVideo); oldVideo.stop(); }
     const newVideo = display.getVideoTracks()[0];
@@ -271,7 +271,7 @@ export default function Recorder() {
     watchScreen(display);
     showPreview(display);
     setScreenLost(false);
-    clog('info', 'resume: screen video track replaced, continuing same segment');
+    clog('info', 'resume: screen restored, continuing same segment');
   }
 
   function recorderFailed(rec) {
@@ -330,13 +330,12 @@ export default function Recorder() {
       {!window.isSecureContext && !error && <Alert kind="warn">{insecureMsg}</Alert>}
       {error && <Alert>{error}</Alert>}
       {warn && <Alert kind="warn" icon="mic">{warn}</Alert>}
-      {net.authLost && <Alert kind="warn">This Chromebook must enter the academy code again. {net.queued} piece(s) are kept safely on this device and are sent afterwards. <button className="link" disabled={busy} onClick={() => setNeedCode(true)}>Enter the code</button></Alert>}
-      {net.storageError && <Alert kind="warn" icon="drive">This Chromebook cannot keep recording pieces (its storage is full or blocked). Pieces are sent straight away, but if the Wi-Fi drops part of the class can be lost. Free some space on this Chromebook.</Alert>}
-      {!net.authLost && !net.online && net.lastError && net.queued > 0 && <Alert kind="warn" icon="wifiOff">Not sent yet ({net.lastError}). {net.queued} piece(s) are kept safely on this device and will be sent automatically.</Alert>}
+      {net.authLost && <Alert kind="warn">This Chromebook needs to be set up again — the academy code has changed. Your {net.queued} saved piece(s) will be sent once you re-enter the code. <button className="link" disabled={busy} onClick={() => setNeedCode(true)}>Enter the new code</button></Alert>}
+      {net.storageError && <Alert kind="warn" icon="drive">This Chromebook is running out of storage space. Recording pieces are being sent immediately — if the Wi-Fi drops, part of the class may be lost. Please free up some space on this device.</Alert>}
+      {!net.authLost && !net.online && net.lastError && net.queued > 0 && <Alert kind="warn" icon="wifiOff">Wi-Fi is not reachable right now ({net.lastError}). {net.queued} piece(s) are safely saved on this device and will upload automatically when the connection comes back.</Alert>}
       {screenLost && (
         <Alert icon="monitor" action={<button className="btn primary" onClick={resume}>Resume screen recording</button>}>
-          <b>The screen is no longer recorded.</b> Stopping a screen share in another app (Teams) also stops it here on a Chromebook.
-          Your voice is still recorded.
+          <b>Your screen is no longer being recorded.</b> This usually happens when a Google Meet or Teams call ends. Your voice is still being recorded — press Resume to bring the screen back.
         </Alert>
       )}
       {restored > 0 && !busy && (net.queued > 0
@@ -346,7 +345,7 @@ export default function Recorder() {
       <div className="rec-layout">
         <section className="card setup">
           <h3 className="card-title">Recording</h3>
-          <p className="hint"><Icon name="clock" size={15} />A new file is saved every <b>30 minutes</b>. Stop pauses; Start again continues in a new file.</p>
+          <p className="hint"><Icon name="clock" size={15} />The recording is split into a new file every <b>30 minutes</b> automatically.</p>
           <div className="setup-foot">
             {state === 'idle' || state === 'starting' ? (
               <button className="btn rec-btn" disabled={state === 'starting'} onClick={start}>
@@ -357,9 +356,9 @@ export default function Recorder() {
                 <Icon name="stop" size={16} />{state === 'stopping' ? 'Saving last pieces…' : 'Stop'}
               </button>
             )}
-            <p className="tip">In Chrome&apos;s window, choose <b>Entire screen</b> and turn on <b>Also share system audio</b> (the student&apos;s voice).</p>
+            <p className="tip">When Chrome asks what to share, choose <b>Entire screen</b> and turn on <b>Also share system audio</b> so the students&apos; voices are recorded too.</p>
             {askAlerts && (
-              <p className="tip"><button className="link" onClick={() => askNotifications().then(() => setAskAlerts(canAskNotifications()))}>Turn on pop-up alerts</button> to be told at once if the recording stops.</p>
+              <p className="tip"><button className="link" onClick={() => askNotifications().then(() => setAskAlerts(canAskNotifications()))}>Turn on notifications</button> so you get an alert right away if the recording stops.</p>
             )}
           </div>
         </section>
@@ -444,19 +443,19 @@ function CabinSetup({ current, onDone, onCancel }) {
       <form className="auth-card" onSubmit={submit}>
         <div className="stage-ic"><Icon name="laptop" size={26} /></div>
         <h1>Set up this Chromebook</h1>
-        <p className="muted">Once only. Its recordings will be saved under this cabin.</p>
+        <p className="muted">This only needs to be done once. All recordings from this device will be saved under the cabin you enter below.</p>
         <label className="lbl">
           Cabin number or label
-          <input 
-            autoFocus 
-            value={cabin} 
-            onChange={handleCabinChange} 
+          <input
+            autoFocus
+            value={cabin}
+            onChange={handleCabinChange}
             placeholder="e.g., 08 (Morning) or 08 (Aliyan)"
             maxLength={80}
           />
         </label>
         <p className="muted small" style={{ marginTop: '-8px', marginBottom: '12px' }}>
-          Examples: <code>08</code>, <code>08 (Morning)</code>, <code>08 (Aliyan)</code>, <code>09 (Night Shift)</code>
+          You can add a label in brackets to tell shifts or teachers apart — for example <code>08 (Morning)</code>, <code>08 (Aliyan)</code>, or just <code>08</code>.
         </p>
         <label className="lbl">
           Academy code

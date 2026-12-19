@@ -156,10 +156,11 @@ export function failed(key, after = 5) {
 }
 export const succeeded = (key) => attempts.delete(key);
 
-/**
- * Sanitize label text for filesystem use
- * Removes special characters, spaces become underscores, max 60 chars
- */
+// ---- cabin identifiers ----
+// A cabin identifier is a filesystem-safe string like "Cabin_08" or "Cabin_08_Morning".
+// It is used as the folder name for recordings and embedded in the upload token.
+
+// Strip unsafe characters and normalise spaces → underscores (max 60 chars)
 export function sanitizeLabel(label) {
   return String(label || '')
     .trim()
@@ -172,9 +173,7 @@ export function sanitizeLabel(label) {
     || 'Unknown';
 }
 
-/**
- * Extract cabin number from any input
- */
+// Pull the cabin number (1-999) out of any user input
 export function extractCabinNumber(input) {
   const match = String(input ?? '').match(/\d+/);
   if (!match) return null;
@@ -182,91 +181,56 @@ export function extractCabinNumber(input) {
   return (Number.isInteger(n) && n >= 1 && n <= 999) ? n : null;
 }
 
-/**
- * Generate unique cabin identifier for folders and tokens
- * This is the unique key used throughout the system
- */
+// Turn user input into the unique folder identifier
+// "08 (Morning)" → "Cabin_08_Morning",  "8" → "Cabin_08"
 export function cabinIdentifier(input) {
   const num = extractCabinNumber(input);
   if (num === null) return null;
-  
   const paddedNum = String(num).padStart(2, '0');
   const sanitized = sanitizeLabel(input);
-  
   const numMatch = sanitized.match(/\d+/);
   if (!numMatch) return `Cabin_${paddedNum}`;
-  
   const numIndex = numMatch.index + numMatch[0].length;
   const suffix = sanitized.slice(numIndex).replace(/^_+/, '');
-  
   return suffix ? `Cabin_${paddedNum}_${suffix}` : `Cabin_${paddedNum}`;
 }
 
-/**
- * Generate display label from identifier or user input
- */
+// Human-readable label for display in the UI
+// "Cabin_08_Morning" → "Cabin 08 (Morning)",  "Cabin_08" → "Cabin 08"
 export function cabinLabel(input) {
   if (!input) return '';
-  
   const str = String(input);
-  
   if (str.startsWith('Cabin_')) {
     const parts = str.replace('Cabin_', '').split('_');
     const num = parts[0];
     const suffix = parts.slice(1).join(' ');
     return suffix ? `Cabin ${num} (${suffix})` : `Cabin ${num}`;
   }
-  
   const num = extractCabinNumber(input);
   if (num === null) return str;
-  
   const paddedNum = String(num).padStart(2, '0');
-  
   const bracketMatch = str.match(/\(([^)]+)\)/);
-  if (bracketMatch) {
-    return `Cabin ${paddedNum} (${bracketMatch[1].trim()})`;
-  }
-  
+  if (bracketMatch) return `Cabin ${paddedNum} (${bracketMatch[1].trim()})`;
   const afterNum = str.replace(/^\D*\d+\D*/, '').trim();
-  if (afterNum) {
-    return `Cabin ${paddedNum} (${afterNum})`;
-  }
-  
+  if (afterNum) return `Cabin ${paddedNum} (${afterNum})`;
   return `Cabin ${paddedNum}`;
 }
 
-/**
- * DEPRECATED: Use cabinIdentifier() instead
- * Kept for backward compatibility with old code
- */
+// Kept for backward compatibility — prefer cabinIdentifier()
 export function cabinName(input) {
-  // Backward compatibility: already a valid identifier (old or new format)
   if (String(input).startsWith('Cabin_')) return input;
   return cabinIdentifier(input);
 }
 
-/**
- * Generate cabin token with full identifier
- * Token contains the unique identifier (Cabin_08_Morning)
- */
-export const cabinToken = (identifier) => sign({ 
-  k: 'cab', 
-  c: identifier,
-  v: settings.codeVersion || 0 
-});
+// Signed upload token that carries the cabin identifier
+export const cabinToken = (identifier) => sign({ k: 'cab', c: identifier, v: settings.codeVersion || 0 });
 
-/**
- * Extract cabin identifier from request token
- */
+// Extract and validate the cabin identifier from an upload request's token header
 export function cabinFrom(req) {
   const p = unsign(req.headers['x-upload-token'], true);
   if (p?.k !== 'cab' || (p.v || 0) !== (settings.codeVersion || 0)) return null;
-  
   const identifier = p.c;
   if (!identifier || !String(identifier).startsWith('Cabin_')) return null;
-  
-  const num = extractCabinNumber(identifier);
-  if (num === null) return null;
-  
+  if (extractCabinNumber(identifier) === null) return null;
   return identifier;
 }
