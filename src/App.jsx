@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Splash, Sidebar, ServerChip, Icon, Logo, LogoFull } from './components/index.js';
 import Recorder from './Recorder.jsx';
 import Dashboard from './pages/Dashboard.jsx';
+import Cabins from './pages/Cabins.jsx';
 import Recordings from './pages/Recordings.jsx';
 import Setup from './pages/Setup.jsx';
 import Settings from './pages/Settings.jsx';
@@ -46,7 +47,7 @@ function RecorderApp({ status, server }) {
 
 const routeOf = () => {
   const r = location.hash.replace('#/', '').split('?')[0];
-  return ['admin', 'recordings', 'settings'].includes(r) ? r : 'admin';
+  return ['admin', 'cabins', 'recordings', 'settings'].includes(r) ? r : 'admin';
 };
 
 function AdminApp({ status, server }) {
@@ -89,6 +90,7 @@ function AdminApp({ status, server }) {
 
   const nav = [
     { id: 'admin', label: 'Dashboard', icon: 'grid' },
+    { id: 'cabins', label: 'Cabins', icon: 'laptop' },
     { id: 'recordings', label: 'Recordings', icon: 'video' },
     { id: 'settings', label: 'Settings', icon: 'settings' },
   ];
@@ -141,6 +143,7 @@ function AdminApp({ status, server }) {
       </Sidebar>
       <main className="content">
         {page === 'admin' && <Dashboard />}
+        {page === 'cabins' && <Cabins />}
         {page === 'recordings' && <Recordings />}
         {page === 'settings' && <Settings me={admin} />}
       </main>
