@@ -223,15 +223,13 @@ export default function Recorder() {
     if (!c.current || c.stopping || c.screenLost) return;
     c.screenLost = true;
     clog('warn', `screen share ended: ${device.cabin} continuing with audio only`);
-    // Switch to an audio-only stream and open a new segment for it.
-    // MediaRecorder cannot change its tracks mid-recording, so a new
-    // segment is the only way to continue without video.
-    c.stream = new MediaStream(c.dest.stream.getAudioTracks());
-    rotate();
+    // Keep the existing MediaRecorder running — it already has audio tracks
+    // from the mixer. The video track ending is enough for MediaRecorder to
+    // drop it; audio continues in the same segment file without a split.
     setScreenLost(true);
     startAlarm(
       'Screen sharing stopped',
-      `${device.label}: Your screen is no longer being recorded. This can happen when you end a Google Meet or Teams call. Press "Resume screen recording" to continue — your voice is still being recorded in the meantime. If you do not resume within 5 minutes, the recording will stop automatically.`
+      `${device.label}: Your screen is no longer being recorded. This can happen when you end a Google Meet or Teams call. Press "Resume screen recording" to continue — your voice is still being recorded. If you do not resume within 5 minutes, the recording will stop automatically.`
     );
     clearTimeout(c.autoStopTimer);
     c.autoStopTimer = setTimeout(() => {
@@ -262,10 +260,8 @@ export default function Recorder() {
     // Add new screen audio into the existing mixer
     if (display.getAudioTracks().length) c.addSound(display.getAudioTracks());
 
-    // Build a new stream with video and open a new segment.
-    // MediaRecorder snapshots the stream's tracks at construction time, so
-    // the only way to record video again is to start a new MediaRecorder.
-    // The audio-only segment created by onScreenLost is closed cleanly first.
+    // Start a new segment now that we have video again.
+    // The segment that recorded audio-only is closed cleanly here.
     c.stream = new MediaStream([...display.getVideoTracks(), ...c.dest.stream.getAudioTracks()]);
     c.screenLost = false;
     rotate();
