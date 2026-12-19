@@ -369,7 +369,11 @@ tr.is-hidden td:last-child { opacity: 1; }
 .sidebar.collapsed .side-user b,
 .sidebar.collapsed .side-user small,
 .sidebar.collapsed .server-chip { display: none; }
+.sidebar.collapsed .side-user b,
+.sidebar.collapsed .side-user small,
+.sidebar.collapsed .side-user .grow,
+.sidebar.collapsed .server-chip { display: none; }
 .sidebar.collapsed .brand { justify-content: center; padding: 0; }
 .sidebar.collapsed nav a { justify-content: center; padding: 10px; }
-.sidebar.collapsed .side-user { justify-content: center; gap: 0; }
+.sidebar.collapsed .side-user { justify-content: center; gap: 0; padding: 8px; }
 .sidebar.collapsed .side-foot { gap: 10px; }
