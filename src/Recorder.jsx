@@ -222,7 +222,10 @@ export default function Recorder() {
     const c = r.current;
     if (!c.current || c.stopping || c.screenLost) return;
     c.screenLost = true;
-    clog('warn', `screen share ended (Stop sharing pressed or another app took over): ${device.cabin} continuing with audio only`);
+    clog('warn', `screen share ended: ${device.cabin} continuing with audio only`);
+    // Switch to an audio-only stream and open a new segment for it.
+    // MediaRecorder cannot change its tracks mid-recording, so a new
+    // segment is the only way to continue without video.
     c.stream = new MediaStream(c.dest.stream.getAudioTracks());
     rotate();
     setScreenLost(true);
@@ -253,25 +256,23 @@ export default function Recorder() {
     }
     if (!c.current || c.stopping) { display.getTracks().forEach((t) => t.stop()); return; }
 
-    // Clean up the previous screen share
     c.display?.getTracks().forEach((t) => t.stop());
     c.display = display;
 
-    // Feed new screen audio into the existing audio mixer
+    // Add new screen audio into the existing mixer
     if (display.getAudioTracks().length) c.addSound(display.getAudioTracks());
 
-    // Swap the video track inside the existing MediaStream so the same
-    // segment file keeps recording — no new file is opened on resume.
-    const oldVideo = c.stream.getVideoTracks()[0];
-    if (oldVideo) { c.stream.removeTrack(oldVideo); oldVideo.stop(); }
-    const newVideo = display.getVideoTracks()[0];
-    if (newVideo) c.stream.addTrack(newVideo);
-
+    // Build a new stream with video and open a new segment.
+    // MediaRecorder snapshots the stream's tracks at construction time, so
+    // the only way to record video again is to start a new MediaRecorder.
+    // The audio-only segment created by onScreenLost is closed cleanly first.
+    c.stream = new MediaStream([...display.getVideoTracks(), ...c.dest.stream.getAudioTracks()]);
     c.screenLost = false;
+    rotate();
     watchScreen(display);
     showPreview(display);
     setScreenLost(false);
-    clog('info', 'resume: screen restored, continuing same segment');
+    clog('info', 'resume: screen restored, new segment started with video');
   }
 
   function recorderFailed(rec) {
