@@ -60,7 +60,7 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .shell { display: grid; grid-template-columns: 252px 1fr; min-height: 100vh; transition: grid-template-columns .2s ease; }
 .shell.sidebar-collapsed { grid-template-columns: 68px 1fr; }
 .sidebar {
-  position: sticky; top: 0; height: 100vh; overflow: hidden;
+  position: sticky; top: 0; height: 100vh; 
   display: flex; flex-direction: column;
   padding: 22px 16px 16px; background: var(--side); color: var(--side-ink);
   background-image: radial-gradient(600px 300px at -20% -10%, rgba(52, 211, 153, .14), transparent 60%);
@@ -182,7 +182,7 @@ select:disabled { color: var(--muted); background-color: var(--surface-2); curso
 .tip { margin: 12px 0 0; font-size: 12.5px; color: var(--muted); text-align: center; }
 
 .studio { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.stage { position: relative; aspect-ratio: 16 / 9; border-radius: var(--r-lg); overflow: hidden; background: #0c1820;
+.stage { position: relative; aspect-ratio: 16 / 9; border-radius: var(--r-lg);  background: #0c1820;
   background-image: radial-gradient(500px 260px at 20% 0%, rgba(52, 211, 153, .16), transparent 60%), radial-gradient(500px 300px at 100% 100%, rgba(3, 105, 161, .18), transparent 60%);
   box-shadow: var(--shadow); transition: box-shadow .3s; }
 .stage.live { box-shadow: 0 0 0 2px var(--rec), 0 20px 40px -18px rgba(229, 72, 77, .55); }
@@ -197,13 +197,13 @@ select:disabled { color: var(--muted); background-color: var(--surface-2); curso
 .stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 16px; box-shadow: var(--shadow-sm); }
 .stat small { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); font-weight: 550; }
 .stat b { display: block; font-size: 21px; font-weight: 750; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
-.level { height: 8px; margin-top: 12px; border-radius: 99px; background: var(--line-2); overflow: hidden; }
+.level { height: 8px; margin-top: 12px; border-radius: 99px; background: var(--line-2);  }
 .level div { height: 100%; width: 100%; transform-origin: left; transform: scaleX(0); transition: transform .08s linear;
   background: linear-gradient(90deg, #34d399, #0f766e 70%, #f59e0b); border-radius: 99px; }
 
 .file-card { padding: 18px 20px; }
 .file-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-.progress { height: 6px; border-radius: 99px; background: var(--line-2); overflow: hidden; margin-bottom: 12px; }
+.progress { height: 6px; border-radius: 99px; background: var(--line-2);  margin-bottom: 12px; }
 .progress div { height: 100%; background: linear-gradient(90deg, var(--primary), var(--mint)); border-radius: 99px; transition: width .5s linear; }
 .path { display: block; padding: 9px 12px; border-radius: 10px; }
 .saved { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; }
@@ -278,7 +278,7 @@ tbody tr:hover .play-btn, .play-btn:hover { background: var(--primary); color: #
 .modal { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 24px;
   background: rgba(8, 16, 22, .62); backdrop-filter: blur(6px); animation: fade .2s ease both; }
 @keyframes fade { from { opacity: 0; } }
-.modal-box { width: min(1040px, 100%); background: var(--surface); border-radius: 22px; overflow: hidden; box-shadow: var(--shadow-lg); animation: rise .25s ease both; }
+.modal-box { width: min(1040px, 100%); background: var(--surface); border-radius: 22px;  box-shadow: var(--shadow-lg); animation: rise .25s ease both; }
 .modal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; }
 .modal-box video { display: block; width: 100%; max-height: 70vh; background: #000; }
 .modal-foot { display: flex; align-items: center; gap: 8px; padding: 12px 18px; color: var(--muted); }
@@ -292,7 +292,7 @@ tbody tr:hover .play-btn, .play-btn:hover { background: var(--primary); color: #
 @media (max-width: 820px) {
   .shell { grid-template-columns: 1fr; }
   .sidebar {
-  position: sticky; top: 0; height: 100vh; overflow: hidden;
+  position: sticky; top: 0; height: 100vh; 
   display: flex; flex-direction: column;
   padding: 22px 16px 16px; background: var(--side); color: var(--side-ink);
   background-image: radial-gradient(600px 300px at -20% -10%, rgba(52, 211, 153, .14), transparent 60%);
@@ -359,19 +359,17 @@ tr.is-hidden td:last-child { opacity: 1; }
 
 /* ---- sidebar toggle ---- */
 .sidebar-toggle {
-  position: absolute;
-  top: 18px; right: -14px;
+  align-self: flex-end; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; border-radius: 50%;
-  border: 1px solid rgba(255,255,255,.12);
-  background: var(--side); color: var(--side-ink);
-  cursor: pointer; z-index: 10;
-  transition: background .15s, opacity .15s;
-  box-shadow: 0 2px 8px rgba(0,0,0,.3);
+  width: 28px; height: 28px; border-radius: 8px;
+  border: 1px solid rgba(255,255,255,.1);
+  background: transparent; color: var(--side-ink);
+  cursor: pointer; margin-bottom: -10px;
+  transition: background .15s;
 }
 .sidebar-toggle:hover { background: var(--side-2); }
 .sidebar {
-  position: sticky; top: 0; height: 100vh; overflow: hidden;
+  position: sticky; top: 0; height: 100vh; 
   display: flex; flex-direction: column;
   padding: 22px 16px 16px; background: var(--side); color: var(--side-ink);
   background-image: radial-gradient(600px 300px at -20% -10%, rgba(52, 211, 153, .14), transparent 60%);
