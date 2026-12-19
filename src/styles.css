@@ -347,3 +347,21 @@ tr.is-hidden td:last-child { opacity: 1; }
 .library th:last-child, .library td:last-child { position: sticky; right: 0; background: var(--surface); box-shadow: -10px 0 12px -10px rgba(14, 27, 38, .18); padding-right: 16px; }
 .library th:last-child { background: var(--surface-2); }
 .library tbody tr:hover td:last-child { background: #f7faf9; }
+
+/* ---- sidebar toggle ---- */
+.sidebar-toggle {
+  display: flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; border-radius: 8px; border: 1px solid rgba(255,255,255,.1);
+  background: transparent; color: var(--side-ink); cursor: pointer;
+  transition: background .15s; align-self: flex-end; margin-bottom: -10px;
+}
+.sidebar-toggle:hover { background: var(--side-2); }
+.sidebar.collapsed { width: 68px; padding: 22px 10px; }
+.sidebar.collapsed .brand span,
+.sidebar.collapsed nav a span,
+.sidebar.collapsed .side-user b,
+.sidebar.collapsed .side-user small { display: none; }
+.sidebar.collapsed .brand { justify-content: center; }
+.sidebar.collapsed nav a { justify-content: center; padding: 10px; }
+.sidebar.collapsed .side-user { justify-content: center; }
+.sidebar.collapsed .server-chip { display: none; }

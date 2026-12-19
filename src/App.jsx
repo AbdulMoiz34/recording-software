@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import Icon, { Logo } from './icons.jsx';
-import { Alert, Splash } from './components.jsx';
+import { Alert, Splash, Sidebar, ServerChip, Icon, Logo, LogoFull } from './components/index.js';
 import Recorder from './Recorder.jsx';
-import Admin from './Admin.jsx';
-import Setup from './Setup.jsx';
-import Settings from './Settings.jsx';
-import { AdminLogin } from './Login.jsx';
-import { get, post } from './api.js';
-import { APP_NAME, initials, tone } from './format.js';
+import Dashboard from './pages/Dashboard.jsx';
+import Setup from './pages/Setup.jsx';
+import Settings from './pages/Settings.jsx';
+import { AdminLogin } from './pages/Login.jsx';
+import { get, post } from './lib/api.js';
+import { APP_NAME, initials, tone } from './lib/format.js';
 
 const IDLE_MS = 30 * 60_000;
 
@@ -34,7 +33,9 @@ function RecorderApp({ status, server }) {
       <header className="rec-bar">
         <span className="brand"><Logo /><span><b>{APP_NAME}</b><small>{status.schoolName}</small></span></span>
         <span className="grow" />
-        <a className="help-link" href="/docs/teacher-guide.html" target="_blank" rel="noreferrer"><Icon name="help" size={15} />Help</a>
+        <a className="help-link" href="/docs/teacher-guide.html" target="_blank" rel="noreferrer">
+          <Icon name="help" size={15} />Help
+        </a>
         <ServerChip server={server} />
       </header>
       <main className="content"><Recorder /></main>
@@ -42,7 +43,10 @@ function RecorderApp({ status, server }) {
   );
 }
 
-const routeOf = () => { const r = location.hash.replace('#/', '').split('?')[0]; return ['admin', 'settings'].includes(r) ? r : 'admin'; };
+const routeOf = () => {
+  const r = location.hash.replace('#/', '').split('?')[0];
+  return ['admin', 'settings'].includes(r) ? r : 'admin';
+};
 
 function AdminApp({ status, server }) {
   const [page, setPage] = useState(routeOf());
@@ -71,14 +75,15 @@ function AdminApp({ status, server }) {
     const events = ['pointerdown', 'keydown', 'wheel', 'pointermove'];
     events.forEach((ev) => addEventListener(ev, used, { passive: true }));
     const t = setInterval(() => {
-      if (Date.now() - lastUse.current > IDLE_MS) { signOut('Signed out after 30 minutes without use.'); }
+      if (Date.now() - lastUse.current > IDLE_MS) signOut('Signed out after 30 minutes without use.');
     }, 20_000);
     return () => { clearInterval(t); events.forEach((ev) => removeEventListener(ev, used)); };
   }, [admin]);
 
   async function signOut(msg = '') {
     await post('/api/admin/logout').catch(() => {});
-    setAdmin(null); setNotice(msg);
+    setAdmin(null);
+    setNotice(msg);
   }
 
   const nav = [
@@ -98,36 +103,32 @@ function AdminApp({ status, server }) {
 
   return (
     <div className="shell">
-      <aside className="sidebar">
-        <a href="#/admin" className="brand"><Logo /><span><b>{APP_NAME}</b><small>{status.schoolName}</small></span></a>
+      <Sidebar>
+        <a href="#/admin" className="brand">
+          <Logo /><span><b>{APP_NAME}</b><small>{status.schoolName}</small></span>
+        </a>
         <nav>
           {nav.map((n) => (
-            <a key={n.id} href={'#/' + n.id} className={page === n.id ? 'on' : ''}><Icon name={n.icon} /><span>{n.label}</span></a>
+            <a key={n.id} href={'#/' + n.id} className={page === n.id ? 'on' : ''}>
+              <Icon name={n.icon} /><span>{n.label}</span>
+            </a>
           ))}
         </nav>
         <div className="side-foot">
           <div className="side-user">
             <span className={'avatar sm tone-' + tone(admin.name)}>{initials(admin.name)}</span>
             <span className="grow"><b>{admin.name}</b><small>Administrator</small></span>
-            <button className="icon-btn dark" title="Sign out" aria-label="Sign out" onClick={() => signOut()}><Icon name="logout" size={16} /></button>
+            <button className="icon-btn dark" title="Sign out" aria-label="Sign out" onClick={() => signOut()}>
+              <Icon name="logout" size={16} />
+            </button>
           </div>
           <ServerChip server={server} />
         </div>
-      </aside>
+      </Sidebar>
       <main className="content">
-        {page === 'admin' && <Admin />}
+        {page === 'admin' && <Dashboard />}
         {page === 'settings' && <Settings me={admin} />}
       </main>
-    </div>
-  );
-}
-
-function ServerChip({ server }) {
-  return (
-    <div className={'server-chip ' + (server ? 'ok' : server === false ? 'down' : '')}>
-      <Icon name="server" size={16} />
-      <span><b>Academy server</b><small>{server ? 'Online' : server === false ? 'Not reachable' : 'Checking…'}</small></span>
-      <i />
     </div>
   );
 }

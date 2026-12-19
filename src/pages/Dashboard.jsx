@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import Icon from './icons.jsx';
-import { BYTES_PER_HOUR, cabinLabel as label, cabinNumber, dmy, hm, hms, mb, todayKey } from './format.js';
-import { get, post as apiPost } from './api.js';
-import { Alert, Modal, useToast } from './components.jsx';
+import Icon from '../components/Icon.jsx';
+import { BYTES_PER_HOUR, cabinLabel as label, cabinNumber, dmy, hm, hms, mb, todayKey } from '../lib/format.js';
+import { get, post as apiPost } from '../lib/api.js';
+import { Alert, Modal, useToast } from '../components/index.js';
 
 const PAGE = 50; // recordings per page: the server sends one page, never the whole list
 const EMPTY = { items: [], total: 0, hiddenCount: 0, facets: { cabins: [], dates: [] } };

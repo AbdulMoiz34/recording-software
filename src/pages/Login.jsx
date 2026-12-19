@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { LogoFull } from './icons.jsx';
-import { post } from './api.js';
-import { Alert, Spinner, useAction } from './components.jsx';
+import { LogoFull } from '../components/Icon.jsx';
+import { post } from '../lib/api.js';
+import { Alert, Spinner, useAction } from '../components/index.js';
 
 export function AdminLogin({ schoolName, onSignedIn }) {
   const [u, setU] = useState('');

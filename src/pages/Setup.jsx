@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import Icon, { LogoFull } from './icons.jsx';
-import { get, post } from './api.js';
-import { APP_NAME, BYTES_PER_HOUR, mb, onDrive } from './format.js';
-import { Alert, DrivePicker, Spinner, useAction } from './components.jsx';
+import Icon, { LogoFull } from '../components/Icon.jsx';
+import { get, post } from '../lib/api.js';
+import { APP_NAME, BYTES_PER_HOUR, mb, onDrive } from '../lib/format.js';
+import { Alert, DrivePicker, Spinner, useAction } from '../components/index.js';
 
 const STEPS = ['Academy', 'Administrator', 'Storage', 'Academy code'];
 const randomCode = () => String(100000 + Math.floor(Math.random() * 900000)); // 6 digits

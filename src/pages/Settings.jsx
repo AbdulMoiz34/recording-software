@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import Icon from './icons.jsx';
-import { get, post, put, del } from './api.js';
-import { BYTES_PER_HOUR, initials, mb, tone } from './format.js';
-import { Alert, DrivePicker, Modal, Spinner, useAction, useToast } from './components.jsx';
+import Icon from '../components/Icon.jsx';
+import { get, post, put, del } from '../lib/api.js';
+import { BYTES_PER_HOUR, initials, mb, tone } from '../lib/format.js';
+import { Alert, DrivePicker, Modal, Spinner, useAction, useToast } from '../components/index.js';
 
 const TABS = [
   { id: 'academy', label: 'Academy & recording', icon: 'video' },
