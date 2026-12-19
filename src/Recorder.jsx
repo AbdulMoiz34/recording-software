@@ -163,6 +163,7 @@ export default function Recorder() {
     const startedAt = Date.now();
     const index = ++c.segIndex;
     const { cabin, token } = device;
+    c.segmentStartedAt = startedAt; // track on ref so resume() always has the correct value
     const mimeType = c.stream.getVideoTracks().length ? c.mime : pickMime(AUDIO_MIMES);
     const rec = new MediaRecorder(c.stream, { mimeType, videoBitsPerSecond: c.quality.video, audioBitsPerSecond: c.quality.audio });
     setSegInfo({ index, path: '', startedAt });
@@ -259,9 +260,10 @@ export default function Recorder() {
 
     if (display.getAudioTracks().length) c.addSound(display.getAudioTracks());
 
-    // Calculate how much time is left in the current 30-minute segment so the
-    // new segment's rotation timer fires at the right time, not 30 min from now.
-    const elapsed = Date.now() - segInfo.startedAt;
+    // How much time is left in the current 30-min segment.
+    // Read from the ref (c.segmentStartedAt) not from React state (segInfo)
+    // because segInfo can be stale inside an async function.
+    const elapsed = Date.now() - c.segmentStartedAt;
     const remaining = Math.max(5000, SEGMENT_MS - elapsed);
 
     c.stream = new MediaStream([...display.getVideoTracks(), ...c.dest.stream.getAudioTracks()]);
