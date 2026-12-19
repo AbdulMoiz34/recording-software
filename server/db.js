@@ -3,30 +3,30 @@
 // Lost or damaged → rebuilt from the files (store.js: syncIndex). Only this server opens it.
 import fs from 'node:fs';
 
-const { DatabaseSync } = await import('node:sqlite'); // dynamic: check-node.js runs first
+const { DatabaseSync } = await import('node:sqlite');
 
 let db = null;
-let q = null; // prepared statements of the open database
+let q = null;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS recordings (
-  rel_path      TEXT PRIMARY KEY,   -- Cabin_03/11-12-2026/09-00-04.webm
-  segment_id    TEXT UNIQUE,        -- the Chromebook's id for this file (NULL: found on the drive, unknown)
+  rel_path      TEXT PRIMARY KEY,
+  segment_id    TEXT UNIQUE,
   session_id    TEXT,
-  cabin         TEXT NOT NULL,      -- Cabin_03
-  date_key      TEXT NOT NULL,      -- 2026-12-11 (sorts and filters; folders show 11-12-2026)
+  cabin         TEXT NOT NULL,
+  date_key      TEXT NOT NULL,
   started_at    TEXT NOT NULL,
-  last_chunk_at INTEGER NOT NULL,   -- ms
+  last_chunk_at INTEGER NOT NULL,
   closed_at     INTEGER,
-  duration_sec  INTEGER,            -- from the Chromebook; NULL = computed from the pieces' times
+  duration_sec  INTEGER,
   by_client     INTEGER NOT NULL DEFAULT 0,
   note          TEXT NOT NULL DEFAULT '',
   bytes         INTEGER NOT NULL DEFAULT 0,
-  next_seq      INTEGER,            -- next piece expected; NULL = unknown (rebuilt): late pieces are kept aside
-  status        TEXT NOT NULL CHECK (status IN ('open', 'closed', 'stray')), -- stray: a .part file nobody is sending
+  next_seq      INTEGER,
+  status        TEXT NOT NULL CHECK (status IN ('open', 'closed', 'stray')),
   hidden        INTEGER NOT NULL DEFAULT 0,
-  backup_bytes  INTEGER             -- size last copied to the backup drive
+  backup_bytes  INTEGER
 );
 CREATE INDEX IF NOT EXISTS rec_cabin_date ON recordings (cabin, date_key);
 CREATE INDEX IF NOT EXISTS rec_date ON recordings (date_key);
@@ -57,37 +57,34 @@ function moveAside(file, why, log) {
 
 function connect(file) {
   const d = new DatabaseSync(file);
-  // WAL + FULL: every change is on the disk before the server answers, and a power cut
-  // never leaves a half-applied change. busy_timeout: antivirus may hold the file a moment.
   d.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000;');
   const check = Object.values(d.prepare('PRAGMA quick_check').get())[0];
   if (check !== 'ok') { d.close(); throw new Error('integrity check: ' + check); }
   const v = d.prepare("SELECT name FROM sqlite_master WHERE name = 'meta'").get()
     ? d.prepare("SELECT value FROM meta WHERE key = 'version'").get()?.value : null;
-  if (v && v !== VERSION) d.exec('DROP TABLE IF EXISTS recordings; DELETE FROM meta;'); // older layout: rebuilt from the files
+  if (v && v !== VERSION) d.exec('DROP TABLE IF EXISTS recordings; DELETE FROM meta;');
   d.exec(SCHEMA);
   return d;
 }
 
-// Returns true when the index is new (first start, or rebuilt): it must be filled from the files.
 export function open(file, log = () => {}) {
   close();
   let fresh = !fs.existsSync(file);
   try {
     db = connect(file);
   } catch (e) {
-    if (fresh) throw e; // cannot even create it: the drive refuses writes
+    if (fresh) throw e;
     moveAside(file, e.message, log);
     fresh = true;
     db = connect(file);
   }
   prepare();
-  if (getMeta('version') == null) fresh = true; // created but never filled (power cut during the first build)
+  if (getMeta('version') == null) fresh = true;
   return fresh;
 }
 
 export function close() {
-  try { db?.close(); } catch { /* already gone with the drive */ }
+  try { db?.close(); } catch { /* already gone */ }
   db = null; q = null;
 }
 
@@ -138,11 +135,7 @@ export const allBrief = () => q.all.all();
 export const setBytes = (rel, bytes) => q.setBytes.run(bytes, rel);
 export const markClosed = (rel, at) => q.markClosed.run(at, rel);
 
-// ---- the dashboard ----
-// Only recordings with data are listed: an empty file (just started, or waiting for late
-// pieces) appears with its first piece. Recordings in progress also show in "Recording now".
 const LISTED = '(bytes > 0)';
-// closed without the Chromebook's own duration (interrupted): computed from the pieces' times
 const DURATION = 'COALESCE(duration_sec, MAX(0, last_chunk_at / 1000 - unixepoch(started_at)))';
 
 function where({ cabin = '', dateKey = '', hidden = 'visible' }) {
@@ -163,7 +156,6 @@ export function list(filter = {}, limit = 50, offset = 0) {
   return { items, total, hiddenCount };
 }
 
-// Choices for the filters: every cabin, and every day that has recordings (for that cabin)
 export function facets(cabin = '') {
   const w = where({ cabin, hidden: 'all' });
   const cabins = db.prepare(`SELECT DISTINCT cabin v FROM recordings WHERE ${LISTED} ORDER BY v`).all().map((r) => r.v);
@@ -171,7 +163,6 @@ export function facets(cabin = '') {
   return { cabins, dates };
 }
 
-// One day, per cabin: number of files, time recorded, size, last activity
 export function day(dateKey) {
   return db.prepare(`SELECT cabin, COUNT(*) files, COALESCE(SUM(${DURATION}), 0) seconds, COALESCE(SUM(bytes), 0) bytes, MAX(last_chunk_at) last
     FROM recordings WHERE ${LISTED} AND date_key = ? GROUP BY cabin ORDER BY cabin`).all(dateKey);

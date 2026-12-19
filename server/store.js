@@ -13,8 +13,7 @@ import * as idx from './db.js';
 const toPosix = (p) => p.split(path.sep).join('/');
 const safe = (v) => String(v || '').trim().replace(/[^A-Za-z0-9_\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'Unknown';
 const pad = (n, w = 2) => String(n).padStart(w, '0');
-const VIDEO = /\.webm(\.part)?$/; // a recording: finished (.webm) or being written (.webm.part)
-// 2026-12-11 ↔ 11-12-2026 (the folders use the academy's day-month-year; the index sorts year first)
+const VIDEO = /\.webm(\.part)?$/;
 const flipDate = (d) => d.split('-').reverse().join('-');
 const localKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const elapsedSec = (l) => Math.max(0, Math.round((l.lastChunkAt - Date.parse(l.startedAt)) / 1000));
@@ -22,7 +21,7 @@ const elapsedSec = (l) => Math.max(0, Math.round((l.lastChunkAt - Date.parse(l.s
 export async function diskSpace(dir) {
   try { const s = await fsp.statfs(dir); return { free: s.bavail * s.bsize, total: s.blocks * s.bsize }; } catch { return null; }
 }
-// Windows paths: case does not matter
+
 export const isInside = (dir, parent) => (path.resolve(dir) + path.sep).toLowerCase().startsWith((path.resolve(parent) + path.sep).toLowerCase());
 
 // ---- folder layout ----
@@ -56,9 +55,7 @@ export function log(msg) {
   appendLog('server.log', msg);
 }
 
-// ---- writes that survive a power cut ----
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// Windows may hold a file for a moment (antivirus, indexing, backup): retry a rename a few times
 export async function renameRetry(from, to) {
   for (let i = 0; ; i++) {
     try { return await fsp.rename(from, to); } catch (e) {
@@ -75,12 +72,12 @@ export async function writeFileAtomic(file, data) {
   try { await fh.writeFile(data); await fh.sync(); } finally { await fh.close(); }
   await renameRetry(tmp, file);
 }
-// Append a piece and flush it to the disk before the Chromebook is told "received"
+
 async function appendDurable(file, buf) {
   const fh = await fsp.open(file, 'a');
   try { await fh.appendFile(buf); await fh.datasync(); } finally { await fh.close(); }
 }
-// One request at a time per recording: two copies of the same piece can never both be written
+
 const locks = new Map();
 async function withLock(id, fn) {
   const prev = locks.get(id) || Promise.resolve();
@@ -104,10 +101,9 @@ const metaPath = (l) => absOf(l.relPath).replace(/\.webm$/, '.json');
 const relOf = (abs) => toPosix(path.relative(P.rec, abs)).replace(/\.part$/, '');
 const isLive = (l) => !!l && l.status === 'open' && Date.now() - l.lastChunkAt < 60_000;
 
-// The recordings folder carries an id (system_logs/drive-id). With it the same folder is found
-// again when Windows gives the USB drive another letter, and another drive is never used by mistake.
 const idFile = (root) => path.join(root, 'system_logs', 'drive-id');
 const readId = (root) => { try { return fs.readFileSync(idFile(root), 'utf8').trim(); } catch { return null; } };
+
 function findMoved(root) {
   const id = S.get().storageId;
   if (process.platform !== 'win32' || !id || !/^[A-Za-z]:\\/.test(root)) return null;
@@ -118,7 +114,6 @@ function findMoved(root) {
   return null;
 }
 
-// A drive problem is logged when it starts or changes, not at every check (every 5 s)
 let driveProblem = '';
 function driveLost(msg) {
   if (msg !== driveProblem) log(msg);
@@ -132,8 +127,6 @@ export function useStorage(root) {
   lastTry = Date.now();
   if (!S.get().configured) return;
   try {
-    // Never re-create a missing folder: with the drive unplugged that would quietly record onto
-    // another disk. A drive that now has the old letter has another id and is not used either.
     const id = S.get().storageId;
     const ours = (r) => fs.existsSync(r) && (!id || !readId(r) || readId(r) === id);
     if (!ours(P.root)) {
@@ -160,7 +153,6 @@ export function useStorage(root) {
   if (fresh) buildIndex();
 }
 
-// A new recordings folder (setup, Settings → Storage): it gets its own id, or keeps the one it has
 export function setStorage(dir) {
   S.update((s) => { s.storagePath = path.resolve(dir); s.storageId = null; });
   useStorage(S.get().storagePath);
@@ -170,27 +162,23 @@ export function retryStorage() {
   if (!available && Date.now() - lastTry >= 4000) useStorage(S.get().storagePath);
   return available;
 }
-// Every 5 s, without waiting for a cabin to send something: the drive plugged in after the
-// laptop started (Windows starts LQA Recorder before USB drives are ready), or unplugged.
+
 export function watchDrive() {
   if (!S.get().configured) return;
   if (available) checkDrive(); else retryStorage();
 }
-// The drive is gone, or its index stopped answering (unplugged and plugged back quickly):
-// close the index; the next check opens it again with fresh file handles.
+
 export function dropStorage(why) {
   if (!available) return;
   available = false;
   idx.close();
   driveLost(`RECORDINGS DRIVE ${why} (${P.root}): opened again as soon as it answers.`);
 }
-// A file operation failed, or the 5-second check: is the drive still there?
+
 export function checkDrive() {
   if (available && !fs.existsSync(P.root)) dropStorage('DISCONNECTED');
 }
 
-// After a power cut the file can hold a piece the server never confirmed (written, index not
-// updated). The Chromebook still has that piece and sends it again, so cut the file back.
 function reconcileOpen() {
   for (const l of idx.openRecordings()) {
     if (!fs.existsSync(partPath(l)) && fs.existsSync(finalPath(l))) {
@@ -214,8 +202,6 @@ async function buildIndex() {
   } catch (e) { log(`INDEX build failed: ${e.message}`); } finally { indexing = false; }
 }
 
-// Details next to the video. Written at the start and kept up to date, so a rebuilt index knows
-// each file (cabin, Chromebook id, pieces received) even without the database.
 async function writeMeta(l) {
   const meta = {
     cabin: l.cabin, segmentId: l.id, sessionId: l.sessionId, startedAt: l.startedAt, endedAt: new Date(l.lastChunkAt).toISOString(),
@@ -225,7 +211,6 @@ async function writeMeta(l) {
   await writeFileAtomic(metaPath(l), JSON.stringify(meta, null, 2));
 }
 
-// ---- recordings (one file per 30 minutes) ----
 export const findRecording = (id) => (id == null ? null : idx.bySegment(id));
 
 export async function createRecording({ id, sessionId, cabin, when }) {
@@ -235,7 +220,6 @@ export async function createRecording({ id, sessionId, cabin, when }) {
   await fsp.mkdir(dir, { recursive: true });
   const time = `${pad(when.getHours())}-${pad(when.getMinutes())}-${pad(when.getSeconds())}`;
   let file;
-  // 'wx' = create only if new: two files started in the same second get _2, _3…
   for (let n = 1; ; n++) {
     file = `${time}${n > 1 ? '_' + n : ''}.webm`;
     if (fs.existsSync(path.join(dir, file)) || fs.existsSync(path.join(P.trash, ...dirs, file))) continue;
@@ -251,7 +235,6 @@ export async function createRecording({ id, sessionId, cabin, when }) {
   return l;
 }
 
-// Add piece number `seq`. Pieces arrive in order; a piece already received is ignored.
 export function addChunk(id, seq, buf) {
   return withLock(id, async () => {
     const l = idx.bySegment(id);
@@ -259,9 +242,6 @@ export function addChunk(id, seq, buf) {
     if (seq < l.nextSeq) return { duplicate: true };
     if (seq > l.nextSeq) return { outOfOrder: true, expected: l.nextSeq };
     const file = l.status === 'closed' ? finalPath(l) : partPath(l);
-    // On the disk first, then the index. If either step fails, trim the file back to the last
-    // confirmed size, so the Chromebook's resend writes this piece exactly once instead of
-    // leaving a half-written piece that the resend then duplicates (a torn, unplayable file).
     try {
       await appendDurable(file, buf);
       idx.addPiece(id, buf.length, Date.now());
@@ -269,17 +249,11 @@ export function addChunk(id, seq, buf) {
       await fsp.truncate(file, l.bytes).catch(() => {});
       throw e;
     }
-    // Keep the sidecar .json current (piece count + bytes) so a rebuilt index can restore an
-    // in-progress file exactly and the Chromebook keeps writing to it. The index holds the
-    // truth, so a sidecar hiccup is logged, not fatal.
     await writeMeta(idx.bySegment(id)).catch((e) => log(`sidecar ${l.relPath}: ${e.message}`));
     return { bytes: l.bytes + buf.length };
   });
 }
 
-// Close a file: 09-00-04.webm.part → 09-00-04.webm (+ .json).
-// durationSec comes from the Chromebook; null = closed after an interruption.
-// The recording stays known: pieces arriving later are still added to it.
 export function finishRecording(id, durationSec, reason = '') {
   return withLock(id, async () => {
     const l = idx.bySegment(id);
@@ -307,7 +281,6 @@ export async function setHidden(abs, hidden) {
 export const liveRecordings = () => (available ? idx.openRecordings().filter(isLive) : []);
 export const staleRecordings = (before) => (available ? idx.staleOpen(before) : []);
 
-// ---- the dashboard (one page at a time, never the whole list) ----
 export function listRecordings(filter = {}, limit = 50, offset = 0) {
   if (!available) return { items: [], total: 0, hiddenCount: 0, facets: { cabins: [], dates: [] }, driveMissing: true };
   const { items, total, hiddenCount } = idx.list(filter, limit, offset);
@@ -336,10 +309,6 @@ function toApi(l) {
 }
 export const stats = () => (available ? idx.stats() : null);
 
-// ---- keeping the index in step with the drive ----
-// Someone may move, copy or delete videos by hand in File Explorer. This compares the index with
-// the files: new files are added (details from their .json), vanished ones removed, sizes fixed.
-// Runs when the index is new, once a day, and from the dashboard's Refresh button.
 let syncing = null;
 export function syncIndex(why) {
   if (!syncing) syncing = doSync(why).finally(() => { syncing = null; });
@@ -348,9 +317,7 @@ export function syncIndex(why) {
 async function doSync(why) {
   if (!available) return null;
   const started = Date.now();
-  const disk = new Map(); // rel (without .part) → { part, size, mtimeMs, birthtimeMs }
-  // strict walk of recordings/Cabin_NN/DD-MM-YYYY/HH-MM-SS.webm: a folder that cannot be read
-  // stops the sync (never "everything vanished"); other files and folders are left alone
+  const disk = new Map();
   const DIRS = [/^Cabin_\d{2,3}$/, /^\d{2}-\d{2}-\d{4}$/];
   async function scan(dir, depth) {
     for (const e of await fsp.readdir(dir, { withFileTypes: true })) {
@@ -374,10 +341,6 @@ async function doSync(why) {
     const dateKey = flipDate(day);
     const [hh, mm, ss] = file.slice(0, 8).split('-').map(Number);
     const [y, mo, d] = dateKey.split('-').map(Number);
-    // An in-progress file (.part) whose sidecar knows its Chromebook id and piece count is
-    // re-adopted as 'open', so the Chromebook keeps writing to the same file after a rebuild
-    // instead of having the rest of the class dropped. Bytes past the confirmed size (a piece
-    // written but not yet recorded in the sidecar) are trimmed, like the power-cut recovery.
     const adopt = f.part && meta.segmentId != null && meta.pieces != null && meta.bytes != null && meta.bytes <= f.size;
     if (adopt && meta.bytes < f.size) {
       await fsp.truncate(absOf(rel) + '.part', meta.bytes);
@@ -388,7 +351,6 @@ async function doSync(why) {
       startedAt: meta.startedAt || new Date(y, mo - 1, d, hh, mm, ss).toISOString(), lastChunkAt: Math.round(f.mtimeMs),
       closedAt: f.part ? null : Math.round(f.mtimeMs), durationSec: meta.durationSec ?? null, byClient: !meta.note,
       note: meta.note || '', bytes: adopt ? meta.bytes : f.size,
-      // the piece count is trusted when the file still has the size recorded in its sidecar
       nextSeq: adopt ? meta.pieces : (!f.part && meta.pieces != null && meta.bytes === f.size ? meta.pieces : null),
       status: adopt ? 'open' : (f.part ? 'stray' : 'closed'), hidden: !!meta.hidden,
     });
@@ -396,12 +358,12 @@ async function doSync(why) {
   let added = 0, removed = 0, fixed = 0;
   idx.transaction(() => {
     for (const l of toAdd) {
-      if (l.id && idx.bySegment(l.id)) l.id = null; // a copied file: same Chromebook id twice
+      if (l.id && idx.bySegment(l.id)) l.id = null;
       added += idx.insert(l) ? 1 : 0;
     }
     for (const [rel, r] of known) {
       const f = disk.get(rel);
-      if (r.status === 'open') continue; // being recorded: checked at startup, never touched here
+      if (r.status === 'open') continue;
       if (!f) { if (Math.max(r.closed_at || 0, r.last_chunk_at) < started) { idx.remove(rel); removed++; } continue; }
       if (r.status === 'closed' && !f.part && f.size !== r.bytes && r.last_chunk_at < started) { idx.setBytes(rel, f.size); fixed++; }
     }
@@ -420,8 +382,6 @@ export const setBackupTarget = (p) => idx.setMeta('backupPath', p);
 export const lastFullBackup = () => (available ? Number(idx.getMeta('lastFullBackup') || 0) : 0);
 export const setLastFullBackup = (t) => idx.setMeta('lastFullBackup', t);
 
-// Can this folder hold recordings? Checked without creating anything:
-// the nearest existing parent folder must be writable. (create: true makes the folder.)
 export async function checkFolder(dir, { create = false } = {}) {
   try {
     if (!dir || !path.isAbsolute(dir)) return { ok: false, error: 'Please enter a full path, for example E:\\EDUCATION_SERVER' };
@@ -464,15 +424,12 @@ export async function walk(dir, test = (n) => VIDEO.test(n)) {
   return out;
 }
 
-// "recordings/Cabin_03/…/09-00-04.webm(.part)" → absolute path, only inside the recordings folder
 export function resolveRecording(p) {
   const abs = path.resolve(P.root, String(p || ''));
   if (!abs.startsWith(P.rec + path.sep) || !VIDEO.test(abs) || !fs.existsSync(abs)) return null;
   return abs;
 }
 
-// Delete = move the video and its details to the trash folder. Their date is set to now: the
-// trash is emptied 30 days after this date (a move does not change it on every drive, e.g. exFAT).
 export async function moveToTrash(abs, why = 'DELETE') {
   const rel = path.relative(P.rec, abs);
   let dest = path.join(P.trash, rel);
@@ -487,8 +444,6 @@ export async function moveToTrash(abs, why = 'DELETE') {
   log(`${why} ${toPosix(rel)} → trash`);
 }
 
-// A piece the server cannot place (unknown recording, other cabin): never thrown away,
-// kept in system_logs/orphan_pieces/<recording id>/ so it can be recovered by hand.
 export async function saveOrphan(segmentId, seq, buf, cabin, why) {
   const dir = path.join(P.logs, 'orphan_pieces', safe(segmentId));
   await fsp.mkdir(dir, { recursive: true });

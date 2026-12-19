@@ -19,24 +19,22 @@ const DEFAULTS = () => ({
   school: { name: '' },
   storagePath: DEFAULT_STORAGE,
   admins: [],
-  academyCode: '',      // hashed; typed once on each Chromebook with its cabin number
-  codeVersion: 0,       // raised to make every Chromebook enter the code again
+  academyCode: '',
+  codeVersion: 0,
   recording: { quality: 'class' },
   backup: { enabled: false, path: '' },
-  storageId: null,      // id written in the recordings folder (system_logs/drive-id), see store.js
+  storageId: null,
   secret: crypto.randomBytes(32).toString('hex'),
 });
 
-// settings.json, or its previous version (settings.json.bak) if it is damaged.
-// A damaged file never means "not configured": that would open the setup wizard again.
 function load() {
-  if (!fs.existsSync(FILE) && !fs.existsSync(FILE + '.bak')) return DEFAULTS(); // first start
+  if (!fs.existsSync(FILE) && !fs.existsSync(FILE + '.bak')) return DEFAULTS();
   for (const f of [FILE, FILE + '.bak']) {
     try {
       const s = { ...DEFAULTS(), ...JSON.parse(fs.readFileSync(f, 'utf8')) };
       if (f !== FILE) console.error(`settings.json is damaged: using the previous version (${f}).`);
       return s;
-    } catch { /* missing or damaged: try the next one */ }
+    } catch { /* missing or damaged */ }
   }
   console.error(`settings.json is damaged and no good copy exists. Restore it from EDUCATION_SERVER\\system_logs\\config_backup (see the Installation guide). The server will not start.`);
   process.exit(1);
@@ -46,11 +44,10 @@ let settings = load();
 export const get = () => settings;
 
 export function save() {
-  // write to a temp file first: a power cut never leaves a half-written settings file
   const tmp = FILE + '.tmp';
   const fd = fs.openSync(tmp, 'w');
   try { fs.writeSync(fd, JSON.stringify(settings, null, 2)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-  if (fs.existsSync(FILE)) fs.copyFileSync(FILE, FILE + '.bak'); // the previous version, in case this one is damaged
+  if (fs.existsSync(FILE)) fs.copyFileSync(FILE, FILE + '.bak');
   fs.renameSync(tmp, FILE);
 }
 
@@ -60,7 +57,6 @@ export function update(fn) {
   return settings;
 }
 
-// What the admin screens may see (no hashes, no secret)
 export function publicSettings() {
   const s = settings;
   return {
@@ -73,7 +69,6 @@ export function publicSettings() {
   };
 }
 
-// ---- hashing ----
 export function hash(secret) {
   const salt = crypto.randomBytes(16).toString('hex');
   const h = crypto.scryptSync(String(secret), salt, 32).toString('hex');
@@ -89,9 +84,7 @@ export function verify(secret, stored) {
 
 export const newId = () => crypto.randomBytes(6).toString('hex');
 
-// ---- administrator accounts (setup, Settings → Administrators, RESET-ADMIN.bat) ----
 export const MIN_PASSWORD = 8;
-// The reason a username or password is refused, or '' when both are fine
 export function credentialsProblem(username, password) {
   if (String(username || '').trim().length < 3) return 'The username needs at least 3 characters.';
   if (String(password || '').length < MIN_PASSWORD) return `The password needs at least ${MIN_PASSWORD} characters.`;
@@ -102,7 +95,6 @@ export const newAdmin = ({ username, name, password }) => ({
   id: newId(), username: cleanUsername(username), name: String(name || username).trim(), hash: hash(password), createdAt: new Date().toISOString(),
 });
 
-// ---- signed sessions (stored in cookies) ----
 function sign(payload) {
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = crypto.createHmac('sha256', settings.secret).update(body).digest('base64url');
@@ -130,10 +122,8 @@ function cookies(req) {
 }
 
 const COOKIE = 'tl_admin';
-const SESSION_MS = 12 * 3600e3; // the dashboard also signs out after 30 minutes without use
+const SESSION_MS = 12 * 3600e3;
 
-// sv = the account's session version: changing its password raises it, which ends every
-// session made before.
 export function endSessions(acc) { acc.sv = (acc.sv || 0) + 1; }
 
 export function setSession(req, res, id) {
@@ -151,13 +141,12 @@ export function currentAdmin(req) {
   return a && (a.sv || 0) === (p.sv || 0) ? a : null;
 }
 
-// ---- brute-force protection for passwords and the academy code ----
-const attempts = new Map(); // key -> { fails, until }
+const attempts = new Map();
 export function blocked(key) {
   const a = attempts.get(key);
   return a && a.until > Date.now() ? Math.ceil((a.until - Date.now()) / 1000) : 0;
 }
-// `after` wrong tries are allowed, then each one locks for 1, 2, … up to 10 minutes
+
 export function failed(key, after = 5) {
   if (attempts.size > 10_000) for (const [k, v] of attempts) if (v.until < Date.now()) attempts.delete(k);
   const a = attempts.get(key) || { fails: 0, until: 0 };
@@ -167,22 +156,118 @@ export function failed(key, after = 5) {
 }
 export const succeeded = (key) => attempts.delete(key);
 
-// ---- cabins ----
-// "3", "03", "cabin 3" → "Cabin_03" (folder name). 1 to 999. null if no number.
-export function cabinName(input) {
-  const n = Number(String(input ?? '').match(/\d+/)?.[0]);
-  return Number.isInteger(n) && n >= 1 && n <= 999 ? 'Cabin_' + String(n).padStart(2, '0') : null;
+/**
+ * Sanitize label text for filesystem use
+ * Removes special characters, spaces become underscores, max 60 chars
+ */
+export function sanitizeLabel(label) {
+  return String(label || '')
+    .trim()
+    .replace(/[^\w\s-]/g, '')
+    .replace(/\s+/g, '_')
+    .replace(/-+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 60)
+    || 'Unknown';
 }
-export const cabinLabel = (cabin) => String(cabin).replace('_', ' ');
 
-// A Chromebook enters its cabin number and the academy code once: it gets this token, kept in
-// the browser and sent with every recording request. It does not expire; changing the academy
-// code with "every Chromebook enters the new code" (codeVersion) ends all of them.
-export const cabinToken = (cabin) => sign({ k: 'cab', c: cabin, v: settings.codeVersion || 0 });
+/**
+ * Extract cabin number from any input
+ */
+export function extractCabinNumber(input) {
+  const match = String(input ?? '').match(/\d+/);
+  if (!match) return null;
+  const n = Number(match[0]);
+  return (Number.isInteger(n) && n >= 1 && n <= 999) ? n : null;
+}
 
-// The cabin of a recording request (X-Upload-Token), or null
+/**
+ * Generate unique cabin identifier for folders and tokens
+ * This is the unique key used throughout the system
+ */
+export function cabinIdentifier(input) {
+  const num = extractCabinNumber(input);
+  if (num === null) return null;
+  
+  const paddedNum = String(num).padStart(2, '0');
+  const sanitized = sanitizeLabel(input);
+  
+  const numMatch = sanitized.match(/\d+/);
+  if (!numMatch) return `Cabin_${paddedNum}`;
+  
+  const numIndex = numMatch.index + numMatch[0].length;
+  const suffix = sanitized.slice(numIndex).replace(/^_+/, '');
+  
+  return suffix ? `Cabin_${paddedNum}_${suffix}` : `Cabin_${paddedNum}`;
+}
+
+/**
+ * Generate display label from identifier or user input
+ */
+export function cabinLabel(input) {
+  if (!input) return '';
+  
+  const str = String(input);
+  
+  if (str.startsWith('Cabin_')) {
+    const parts = str.replace('Cabin_', '').split('_');
+    const num = parts[0];
+    const suffix = parts.slice(1).join(' ');
+    return suffix ? `Cabin ${num} (${suffix})` : `Cabin ${num}`;
+  }
+  
+  const num = extractCabinNumber(input);
+  if (num === null) return str;
+  
+  const paddedNum = String(num).padStart(2, '0');
+  
+  const bracketMatch = str.match(/\(([^)]+)\)/);
+  if (bracketMatch) {
+    return `Cabin ${paddedNum} (${bracketMatch[1].trim()})`;
+  }
+  
+  const afterNum = str.replace(/^\D*\d+\D*/, '').trim();
+  if (afterNum) {
+    return `Cabin ${paddedNum} (${afterNum})`;
+  }
+  
+  return `Cabin ${paddedNum}`;
+}
+
+/**
+ * DEPRECATED: Use cabinIdentifier() instead
+ * Kept for backward compatibility with old code
+ */
+export function cabinName(input) {
+  if (String(input).startsWith('Cabin_') && String(input).split('_').length === 2) {
+    return input;
+  }
+  return cabinIdentifier(input);
+}
+
+/**
+ * Generate cabin token with full identifier
+ * Token contains the unique identifier (Cabin_08_Morning)
+ */
+export const cabinToken = (identifier) => sign({ 
+  k: 'cab', 
+  c: identifier,
+  v: settings.codeVersion || 0 
+});
+
+/**
+ * Extract cabin identifier from request token
+ */
 export function cabinFrom(req) {
   const p = unsign(req.headers['x-upload-token'], true);
   if (p?.k !== 'cab' || (p.v || 0) !== (settings.codeVersion || 0)) return null;
-  return cabinName(p.c) === p.c ? p.c : null;
+  
+  const identifier = p.c;
+  if (!identifier || !String(identifier).startsWith('Cabin_')) return null;
+  
+  const num = extractCabinNumber(identifier);
+  if (num === null) return null;
+  
+  return identifier;
 }
