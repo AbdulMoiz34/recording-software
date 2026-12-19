@@ -257,18 +257,29 @@ export default function Recorder() {
     c.display?.getTracks().forEach((t) => t.stop());
     c.display = display;
 
-    // Add new screen audio into the existing mixer
     if (display.getAudioTracks().length) c.addSound(display.getAudioTracks());
 
-    // Start a new segment now that we have video again.
-    // The segment that recorded audio-only is closed cleanly here.
+    // Calculate how much time is left in the current 30-minute segment so the
+    // new segment's rotation timer fires at the right time, not 30 min from now.
+    const elapsed = Date.now() - segInfo.startedAt;
+    const remaining = Math.max(5000, SEGMENT_MS - elapsed);
+
     c.stream = new MediaStream([...display.getVideoTracks(), ...c.dest.stream.getAudioTracks()]);
     c.screenLost = false;
-    rotate();
+
+    // Close the audio-only segment and open a new one with video,
+    // but carry the remaining rotation time forward so the 30-min
+    // boundary is respected regardless of when resume was pressed.
+    const old = c.current;
+    startSegment();
+    clearTimeout(c.rotateTimer);
+    c.rotateTimer = setTimeout(rotate, remaining);
+    if (old.rec.state !== 'inactive') old.rec.stop();
+
     watchScreen(display);
     showPreview(display);
     setScreenLost(false);
-    clog('info', 'resume: screen restored, new segment started with video');
+    clog('info', `resume: screen restored, new segment started, rotation in ${Math.round(remaining / 1000)}s`);
   }
 
   function recorderFailed(rec) {
