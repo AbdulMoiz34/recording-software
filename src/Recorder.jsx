@@ -261,23 +261,22 @@ export default function Recorder() {
 
     if (display.getAudioTracks().length) c.addSound(display.getAudioTracks());
 
-    // How much time is left in the current 30-min segment.
-    // Read from the ref (c.segmentStartedAt) not from React state (segInfo)
-    // because segInfo can be stale inside an async function.
     const elapsed = Date.now() - c.segmentStartedAt;
     const remaining = Math.max(5000, SEGMENT_MS - elapsed);
 
     c.stream = new MediaStream([...display.getVideoTracks(), ...c.dest.stream.getAudioTracks()]);
     c.screenLost = false;
 
-    // Close the audio-only segment and open a new one with video,
-    // but carry the remaining rotation time forward so the 30-min
-    // boundary is respected regardless of when resume was pressed.
+    // Stop the old recorder BEFORE starting the new one so their
+    // ondataavailable callbacks never overlap in the uploader queue.
     const old = c.current;
+    if (old.rec.state !== 'inactive') old.rec.stop();
+
+    // Start the new segment then immediately override the rotation timer
+    // with the remaining time so the 30-min boundary is respected.
     startSegment();
     clearTimeout(c.rotateTimer);
     c.rotateTimer = setTimeout(rotate, remaining);
-    if (old.rec.state !== 'inactive') old.rec.stop();
 
     watchScreen(display);
     showPreview(display);
