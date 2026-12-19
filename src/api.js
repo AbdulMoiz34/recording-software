@@ -16,7 +16,7 @@ export async function api(method, url, body, headers = {}) {
     throw new ApiError('Cannot reach the academy server. Check the Wi-Fi and that the admin laptop is on.', 0);
   }
   let data = null;
-  try { data = await r.json(); } catch { /* empty body */ }
+  try { data = await r.json(); } catch { /* empty */ }
   if (!r.ok) {
     if (r.status === 401) window.dispatchEvent(new CustomEvent('tl-auth-lost', { detail: url }));
     throw new ApiError(data?.error || `Error ${r.status}`, r.status);

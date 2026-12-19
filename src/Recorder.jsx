@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Icon from './icons.jsx';
 import { Uploader } from './uploader.js';
-import { cabinNumber, hms, mb } from './format.js';
+import { cabinNumber, cabinLabel, hms, mb, sanitizeCabinLabel } from './format.js';
 import { api, get, post } from './api.js';
 import { clog } from './clientlog.js';
 import { askNotifications, canAskNotifications, startAlarm, stopAlarm } from './alarm.js';
@@ -12,22 +12,18 @@ const QUALITY = {
   class: { fps: 5, video: 250_000, audio: 48_000 },
   smooth: { fps: 15, video: 1_000_000, audio: 64_000 },
 };
-const SEGMENT_MS = 30 * 60_000; // a new file every 30 minutes
-const DEVICE_KEY = 'tl-cabin';  // this Chromebook's cabin: { cabin, label, token }
+const DEVICE_KEY = 'tl-cabin';
 const insecureMsg = 'Screen recording needs the secure address (https://…:4443). Ask the administrator: it is shown in System → Connect a Chromebook.';
 
 const loadDevice = () => { try { return JSON.parse(localStorage.getItem(DEVICE_KEY)) || null; } catch { return null; } };
 const saveDevice = (d) => { try { localStorage.setItem(DEVICE_KEY, JSON.stringify(d)); } catch {} };
 
-// Why the pieces wait on this Chromebook (uploader.js: waitReason)
 const WAITING = { drive: 'Admin laptop: drive not connected', full: 'Admin laptop: drive full', network: 'Offline' };
 
-// VP8 first: lighter to encode, safer on entry-level Chromebooks. Audio only while the screen is lost.
 const VIDEO_MIMES = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'];
 const AUDIO_MIMES = ['audio/webm;codecs=opus', 'audio/webm'];
 const pickMime = (list) => list.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
 
-// What Chrome is asked for, at Start and at Resume
 const screenOptions = (q) => ({
   video: { frameRate: q.fps, width: { ideal: 1280 }, height: { ideal: 720 }, displaySurface: 'monitor' },
   audio: true, systemAudio: 'include', selfBrowserSurface: 'exclude', monitorTypeSurfaces: 'include',
@@ -38,7 +34,7 @@ export default function Recorder() {
   const [needCode, setNeedCode] = useState(!loadDevice());
   const [config, setConfig] = useState(null);
   const [restored, setRestored] = useState(0);
-  const [state, setState] = useState('idle'); // idle | starting | recording | stopping
+  const [state, setState] = useState('idle');
   const [error, setError] = useState('');
   const [warn, setWarn] = useState('');
   const [elapsed, setElapsed] = useState(0);
@@ -54,11 +50,9 @@ export default function Recorder() {
   const levelRef = useRef(null);
 
   useEffect(() => {
-    // the recording quality chosen by the administrator (tried again until the server answers)
     let timer;
     const loadConfig = () => get('/api/public').then(setConfig).catch(() => { timer = setTimeout(loadConfig, 5000); });
     loadConfig();
-    // one uploader for the whole page: it also sends pieces left by an earlier, interrupted recording
     r.current.uploader = new Uploader(setNet);
     r.current.uploader.restore().then((n) => { if (n) { setRestored(n); clog('info', `restored ${n} waiting piece(s) from an earlier recording`); } });
     return () => { clearTimeout(timer); cleanup(); stopAlarm(); r.current.uploader?.stop(); };
@@ -130,9 +124,6 @@ export default function Recorder() {
       if (systemAudio) c.addSound(c.display.getAudioTracks());
       if (c.mic) c.addSound(c.mic.getAudioTracks());
       c.stream = new MediaStream([...c.display.getVideoTracks(), ...dest.stream.getAudioTracks()]);
-      // Chrome can leave the mixer suspended after the dialogs, or suspend it when the sound
-      // device changes (headphones plugged in or out). A suspended mixer records silence, so
-      // resume it now and again whenever it is suspended while recording.
       const keepAwake = () => { if (c.audioCtx.state === 'suspended') c.audioCtx.resume().catch(() => {}); };
       c.audioCtx.onstatechange = keepAwake;
       keepAwake();
@@ -172,7 +163,6 @@ export default function Recorder() {
     const startedAt = Date.now();
     const index = ++c.segIndex;
     const { cabin, token } = device;
-    // Create the recorder first: if the browser refuses, no empty file is created on the server
     const mimeType = c.stream.getVideoTracks().length ? c.mime : pickMime(AUDIO_MIMES);
     const rec = new MediaRecorder(c.stream, { mimeType, videoBitsPerSecond: c.quality.video, audioBitsPerSecond: c.quality.audio });
     setSegInfo({ index, path: '', startedAt });
@@ -186,7 +176,6 @@ export default function Recorder() {
     };
     let seq = 0;
     rec.ondataavailable = (e) => {
-      // a piece is due every 5 s: a longer gap means this Chromebook is overloaded (logged for the admin)
       const now = Date.now();
       if (c.lastPiece && now - c.lastPiece > 15_000) clog('warn', `slow Chromebook: ${Math.round((now - c.lastPiece) / 1000)} s between pieces (expected 5 s)`);
       c.lastPiece = now;
@@ -202,7 +191,7 @@ export default function Recorder() {
         res();
       };
     });
-    rec.start(5000); // one piece every 5 seconds
+    rec.start(5000);
     c.current = { rec, stopped };
     clearTimeout(c.rotateTimer);
     c.rotateTimer = setTimeout(rotate, SEGMENT_MS);
@@ -210,12 +199,10 @@ export default function Recorder() {
 
   function rotate() {
     const old = r.current.current;
-    startSegment(); // the new file starts before the old one closes: no gap
+    startSegment();
     if (old.rec.state !== 'inactive') old.rec.stop();
   }
 
-  // The live preview shows for a few seconds only: a page showing the screen while the screen is
-  // recorded is a "hall of mirrors" that keeps every frame changing, extra work for the Chromebook.
   function showPreview(display) {
     const v = previewRef.current;
     if (!v) return;
@@ -231,10 +218,6 @@ export default function Recorder() {
     if (track.readyState === 'ended') onScreenLost();
   }
 
-  // On a Chromebook, when any app stops sharing the screen (Teams' "Stop sharing", for example),
-  // ChromeOS stops every screen share at once, this recording's too. Chrome's own "Stop sharing"
-  // does the same. The teacher can either Resume (get screen back) or Stop (end the recording).
-  // If not resumed within 5 minutes, recording stops automatically.
   function onScreenLost() {
     const c = r.current;
     if (!c.current || c.stopping || c.screenLost) return;
@@ -245,7 +228,6 @@ export default function Recorder() {
     setScreenLost(true);
     startAlarm('Screen sharing stopped', `${device.label}: ChromeOS stopped screen sharing (you may have stopped sharing in another app like Google Meet). Press Resume to continue recording, or Stop to end the class. Recording will stop automatically in 5 minutes if not resumed.`);
     
-    // Auto-stop after 5 minutes if not resumed
     clearTimeout(c.autoStopTimer);
     c.autoStopTimer = setTimeout(() => {
       if (c.screenLost && c.current && !c.stopping) {
@@ -253,33 +235,46 @@ export default function Recorder() {
         setWarn('Recording stopped automatically (screen not resumed within 5 minutes)');
         stop();
       }
-    }, 5 * 60 * 1000); // 5 minutes
+    }, 5 * 60 * 1000);
   }
 
   async function resume() {
     const c = r.current;
     stopAlarm();
+    clearTimeout(c.autoStopTimer);
     let display;
     try {
       display = await navigator.mediaDevices.getDisplayMedia(screenOptions(c.quality));
     } catch (e) {
       clog('info', 'resume: screen sharing cancelled ' + (e?.name || ''));
-      return; // the voice is still recorded; the banner stays
+      return;
     }
     if (!c.current || c.stopping) { display.getTracks().forEach((t) => t.stop()); return; }
+    
+    c.display?.getTracks().forEach((t) => t.stop());
     c.display = display;
+    
     if (display.getAudioTracks().length) c.addSound(display.getAudioTracks());
-    c.stream = new MediaStream([...display.getVideoTracks(), ...c.dest.stream.getAudioTracks()]);
+    
+    const oldVideoTrack = c.stream.getVideoTracks()[0];
+    const newVideoTrack = display.getVideoTracks()[0];
+    
+    if (oldVideoTrack) {
+      c.stream.removeTrack(oldVideoTrack);
+      oldVideoTrack.stop();
+    }
+    
+    if (newVideoTrack) {
+      c.stream.addTrack(newVideoTrack);
+    }
+    
     c.screenLost = false;
-    rotate(); // close the voice-only file, continue with the screen
     watchScreen(display);
     showPreview(display);
     setScreenLost(false);
-    clog('info', 'resume: the screen is recorded again');
+    clog('info', 'resume: screen video track added to existing recording, continuing same segment');
   }
 
-  // The browser stopped a file by itself (an encoder error): continue in a new file, and alert the
-  // teacher if it keeps failing.
   function recorderFailed(rec) {
     const c = r.current;
     if (c.current?.rec !== rec || c.stopping) return;
@@ -426,31 +421,64 @@ export default function Recorder() {
   );
 }
 
-// Once per Chromebook: its cabin number and the academy code (given by the administrator)
 function CabinSetup({ current, onDone, onCancel }) {
-  const [cabin, setCabin] = useState(current ? String(Number(cabinNumber(current.cabin))) : '');
+  const [cabin, setCabin] = useState(current ? cabinLabel(current.cabin) : '');
   const [code, setCode] = useState('');
   const { busy, error, run } = useAction();
+  
+  const handleCabinChange = (e) => {
+    const sanitized = sanitizeCabinLabel(e.target.value);
+    setCabin(sanitized);
+  };
+  
   async function submit(e) {
     e.preventDefault();
-    const d = await run(() => post('/api/cabin/join', { cabin, code }));
+    const trimmed = cabin.trim();
+    if (!trimmed) return;
+    
+    const d = await run(() => post('/api/cabin/join', { cabin: trimmed, code: code.trim() }));
     if (d) onDone({ cabin: d.cabin, label: d.label, token: d.token });
   }
+  
   return (
     <div className="auth">
       <form className="auth-card" onSubmit={submit}>
         <div className="stage-ic"><Icon name="laptop" size={26} /></div>
         <h1>Set up this Chromebook</h1>
         <p className="muted">Once only. Its recordings will be saved under this cabin.</p>
-        <label className="lbl">Cabin number<input autoFocus inputMode="numeric" value={cabin} onChange={(e) => setCabin(e.target.value)} placeholder="e.g. 3" /></label>
-        <label className="lbl">Academy code<input type="password" inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" placeholder="from the administrator" /></label>
+        <label className="lbl">
+          Cabin number or label
+          <input 
+            autoFocus 
+            value={cabin} 
+            onChange={handleCabinChange} 
+            placeholder="e.g., 08 (Morning) or 08 (Aliyan)"
+            maxLength={80}
+          />
+        </label>
+        <p className="muted small" style={{ marginTop: '-8px', marginBottom: '12px' }}>
+          Examples: <code>08</code>, <code>08 (Morning)</code>, <code>08 (Aliyan)</code>, <code>09 (Night Shift)</code>
+        </p>
+        <label className="lbl">
+          Academy code
+          <input 
+            type="password" 
+            value={code} 
+            onChange={(e) => setCode(e.target.value)} 
+            autoComplete="off" 
+            placeholder="from the administrator" 
+          />
+        </label>
         {error && <Alert>{error}</Alert>}
-        <button className="btn primary lg block" disabled={busy || !cabin.trim() || !code.trim()}>{busy && <Spinner />}Save</button>
+        <button className="btn primary lg block" disabled={busy || !cabin.trim() || !code.trim()}>
+          {busy && <Spinner />}Save
+        </button>
         {onCancel && <button type="button" className="btn ghost block" onClick={onCancel}>Cancel</button>}
       </form>
     </div>
   );
 }
+
 
 function Stat({ label, value }) {
   return <div className="stat"><small>{label}</small><b>{value}</b></div>;
