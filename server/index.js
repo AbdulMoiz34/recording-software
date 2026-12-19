@@ -24,8 +24,14 @@ app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 
 // The administration answers on this laptop itself, AND on the same private network.
-// Local: localhost (127.0.0.1) or same private WiFi (192.168.x.x, 172.16-31.x.x, 10.x.x.x)
-const isLocal = (req) => {
+// Two separate checks:
+//   isLocalhost()      → only this machine (127.0.0.1) — used to decide which UI to show
+//   isPrivateNetwork() → this machine + same WiFi — used to allow admin API calls from other laptops
+const isLocalhost = (req) => {
+  const ip = req.socket.remoteAddress || '';
+  return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip);
+};
+const isPrivateNetwork = (req) => {
   const ip = req.socket.remoteAddress || '';
   if (['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip)) return true;
   const ipv4 = ip.replace('::ffff:', '');
@@ -34,7 +40,8 @@ const isLocal = (req) => {
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(ipv4)) return true;
   return false;
 };
-const ADMIN_HERE_ONLY = 'The administration is only available on the same private network as the admin laptop.';
+const isLocal = isPrivateNetwork; // kept for internal middleware that uses isLocal
+const ADMIN_HERE_ONLY = 'The administration is only available on the admin laptop or the same private network.';
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -78,7 +85,7 @@ function setupOrAdmin(req, res, next) {
   if (!cfg().configured) return isLocal(req) ? next() : err(res, 403, SETUP_HERE_ONLY);
   return needAdmin(req, res, next);
 }
-app.get('/api/status', (req, res) => res.json({ configured: cfg().configured, schoolName: cfg().school.name, version: VERSION, admin: isLocal(req) }));
+app.get('/api/status', (req, res) => res.json({ configured: cfg().configured, schoolName: cfg().school.name, version: VERSION, admin: isLocalhost(req) }));
 
 const logBudget = new Map();
 app.post('/api/client-log', (req, res) => {
@@ -122,7 +129,7 @@ app.post('/api/setup', async (req, res) => {
   res.json({ ok: true });
 });
 app.post('/api/admin/login', (req, res) => {
-  if (!isLocal(req)) { st.log(`ADMIN sign-in refused from ${ip(req)} (not the admin laptop)`); return err(res, 403, ADMIN_HERE_ONLY); }
+  if (!isPrivateNetwork(req)) { st.log(`ADMIN sign-in refused from ${ip(req)} (not on private network)`); return err(res, 403, ADMIN_HERE_ONLY); }
   const key = 'admin:' + ip(req);
   const wait = S.blocked(key);
   if (wait) return err(res, 429, `Too many attempts. Try again in ${wait} seconds.`);
