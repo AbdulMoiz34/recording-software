@@ -318,7 +318,7 @@ async function doSync(why) {
   if (!available) return null;
   const started = Date.now();
   const disk = new Map();
-  const DIRS = [/^Cabin_\d{2,3}$/, /^\d{2}-\d{2}-\d{4}$/];
+  const DIRS = [/^Cabin_\d{2,3}(_\w+)*$/, /^\d{2}-\d{2}-\d{4}$/];
   async function scan(dir, depth) {
     for (const e of await fsp.readdir(dir, { withFileTypes: true })) {
       const p = path.join(dir, e.name);

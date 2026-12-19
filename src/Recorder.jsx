@@ -251,15 +251,27 @@ export default function Recorder() {
       return;
     }
     if (!c.current || c.stopping) { display.getTracks().forEach((t) => t.stop()); return; }
+
+    // Stop old display tracks cleanly
+    c.display?.getTracks().forEach((t) => t.stop());
     c.display = display;
+
+    // Add new screen audio into the existing mixer
     if (display.getAudioTracks().length) c.addSound(display.getAudioTracks());
-    c.stream = new MediaStream([...display.getVideoTracks(), ...c.dest.stream.getAudioTracks()]);
+
+    // Replace only the video track in the existing stream so the
+    // current MediaRecorder keeps writing to the same segment file.
+    // Calling rotate() here would open a new file - which is wrong.
+    const oldVideo = c.stream.getVideoTracks()[0];
+    if (oldVideo) { c.stream.removeTrack(oldVideo); oldVideo.stop(); }
+    const newVideo = display.getVideoTracks()[0];
+    if (newVideo) c.stream.addTrack(newVideo);
+
     c.screenLost = false;
-    rotate();
     watchScreen(display);
     showPreview(display);
     setScreenLost(false);
-    clog('info', 'resume: the screen is recorded again');
+    clog('info', 'resume: screen video track replaced, continuing same segment');
   }
 
   function recorderFailed(rec) {

@@ -240,9 +240,8 @@ export function cabinLabel(input) {
  * Kept for backward compatibility with old code
  */
 export function cabinName(input) {
-  if (String(input).startsWith('Cabin_') && String(input).split('_').length === 2) {
-    return input;
-  }
+  // Backward compatibility: already a valid identifier (old or new format)
+  if (String(input).startsWith('Cabin_')) return input;
   return cabinIdentifier(input);
 }
 
