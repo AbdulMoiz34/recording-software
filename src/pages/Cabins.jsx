@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Icon, useToast } from '../components/index.js';
+import { Icon } from '../components/index.js';
 import { cabinLabel as label, hm, ago } from '../lib/format.js';
 import { get } from '../lib/api.js';
 
@@ -11,7 +11,24 @@ export default function Cabins() {
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
   const asked = useRef(0);
-  const [notify, toast] = useToast();
+  // Tracks the cabin list used for the last totals fetch so we don't refetch
+  // when the cabin set hasn't changed.
+  const totalsCabins = useRef('');
+
+  async function fetchTotals(all) {
+    const key = all.slice().sort().join(',');
+    if (key === totalsCabins.current || all.length === 0) return;
+    totalsCabins.current = key;
+    const results = await Promise.allSettled(
+      all.map((cabin) => get(`/api/recordings?cabin=${encodeURIComponent(cabin)}&limit=1`))
+    );
+    const map = {};
+    all.forEach((cabin, i) => {
+      const r = results[i];
+      if (r.status === 'fulfilled') map[cabin] = r.value?.total ?? 0;
+    });
+    setTotals(map);
+  }
 
   async function load() {
     const mine = ++asked.current;
@@ -29,26 +46,13 @@ export default function Cabins() {
       setLoading(false);
 
       // Build the full cabin list from storage facets + live + day
-      const facetCabins = Array.isArray(s.facets?.cabins)
-        ? s.facets.cabins
-        : [];
+      const facetCabins = Array.isArray(s.facets?.cabins) ? s.facets.cabins : [];
       const liveCabins = l.map((x) => x.cabin);
       const dayCabins = d.cabins.map((x) => x.cabin);
       const all = [...new Set([...facetCabins, ...liveCabins, ...dayCabins])].sort();
 
-      // Fetch per-cabin totals in parallel
-      if (all.length > 0) {
-        const results = await Promise.allSettled(
-          all.map((cabin) => get(`/api/recordings?cabin=${encodeURIComponent(cabin)}&limit=1`))
-        );
-        if (mine !== asked.current) return;
-        const map = {};
-        all.forEach((cabin, i) => {
-          const r = results[i];
-          if (r.status === 'fulfilled') map[cabin] = r.value?.total ?? 0;
-        });
-        setTotals(map);
-      }
+      // Fetch per-cabin totals only when the cabin set changes (not every poll).
+      fetchTotals(all);
     } catch (e) {
       if (mine !== asked.current) return;
       if (e.status !== 401) setOffline(true);
@@ -101,15 +105,18 @@ export default function Cabins() {
             const dayEntry = day.cabins.find((x) => x.cabin === cabin);
             const totalCount = totals[cabin] ?? '—';
             const todaySecs = dayEntry?.seconds ?? 0;
+            // Show '—' when the cabin has no data for today rather than '0 min',
+            // which would falsely imply it recorded zero minutes today.
+            const todayDisplay = (todaySecs === 0 && !dayEntry) ? '—' : hm(todaySecs);
 
             return (
               <button
                 key={cabin}
                 className={'cabin' + (on ? ' on' : '')}
-                onClick={() => { location.hash = '#/recordings?cabin=' + cabin; }}
+                onClick={() => { location.hash = '#/recordings?cabin=' + encodeURIComponent(cabin); }}
               >
                 <b>{label(cabin)}</b>
-                <span className="big">{hm(todaySecs)}</span>
+                <span className="big">{todayDisplay}</span>
                 <small>{totalCount !== '—' ? `${totalCount} recording${totalCount === 1 ? '' : 's'} total` : 'total unknown'}</small>
                 {on ? (
                   <em className={liveEntry && liveEntry.secondsSinceLastChunk > 12 ? 'warn-text' : ''}>
@@ -125,8 +132,6 @@ export default function Cabins() {
           })}
         </div>
       )}
-
-      {toast}
     </div>
   );
 }
