@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Splash, Sidebar, ServerChip, Icon, Logo, LogoFull } from './components/index.js';
+import { Alert, Splash, Sidebar, ServerChip, Icon, Logo } from './components/index.js';
 import Recorder from './Recorder.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Cabins from './pages/Cabins.jsx';

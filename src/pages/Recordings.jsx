@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Modal, useToast, Icon } from '../components/index.js';
-import { BYTES_PER_HOUR, cabinLabel as label, cabinNumber, dmy, hm, hms, mb, todayKey } from '../lib/format.js';
+import { cabinLabel as label, cabinNumber, dmy, hms, mb } from '../lib/format.js';
 import { get, post as apiPost } from '../lib/api.js';
 
 const PAGE = 50;
