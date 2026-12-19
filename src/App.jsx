@@ -33,11 +33,7 @@ export default function App() {
 
   if (status === null) return <Splash>{server === false ? `Waiting for the ${APP_NAME} server…` : 'Loading…'}</Splash>;
 
-  // Any device requesting #/admin explicitly gets the admin UI (login protects it).
-  // Otherwise: admin laptop (status.admin) gets admin UI, everything else gets recorder.
-  const wantsAdmin = status.admin || location.hash.startsWith('#/admin') || location.hash.startsWith('#/settings') || location.hash.startsWith('#/help');
-
-  if (!wantsAdmin) {
+  if (!status.admin) {
     if (!status.configured) return <Splash>{APP_NAME} is not set up yet. Finish the setup on the admin laptop (the {APP_NAME} shortcut on its desktop), then reload this page.</Splash>;
     return <RecorderApp status={status} server={server} />;
   }

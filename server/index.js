@@ -85,7 +85,11 @@ function setupOrAdmin(req, res, next) {
   if (!cfg().configured) return isLocal(req) ? next() : err(res, 403, SETUP_HERE_ONLY);
   return needAdmin(req, res, next);
 }
-app.get('/api/status', (req, res) => res.json({ configured: cfg().configured, schoolName: cfg().school.name, version: VERSION, admin: isLocalhost(req) }));
+app.get('/api/status', (req, res) => {
+  // Port 4000 = admin interface, port 4443 = recorder (Chromebooks/laptops)
+  const isAdminPort = req.socket.localPort === PORT;
+  res.json({ configured: cfg().configured, schoolName: cfg().school.name, version: VERSION, admin: isAdminPort });
+});
 
 const logBudget = new Map();
 app.post('/api/client-log', (req, res) => {
