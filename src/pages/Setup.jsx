@@ -22,7 +22,7 @@ export default function Setup({ onDone }) {
   const [done, setDone] = useState(false);
 
   useEffect(() => {
-    get('/api/drives').then((d) => {
+    get('/api/settings/drives').then((d) => {
       setDrives(d.drives);
       // suggest the biggest drive that is not C: (usually the external 1 TB drive)
       const ext = [...d.drives].filter((x) => !x.path.startsWith('C')).sort((a, b) => b.total - a.total)[0];
@@ -33,7 +33,7 @@ export default function Setup({ onDone }) {
   useEffect(() => {
     setCheck(null);
     if (!f.storagePath) return;
-    const t = setTimeout(() => post('/api/check-folder', { path: f.storagePath }).then(setCheck).catch(() => {}), 400);
+    const t = setTimeout(() => post('/api/settings/check-folder', { path: f.storagePath }).then(setCheck).catch(() => {}), 400);
     return () => clearTimeout(t);
   }, [f.storagePath]);
 

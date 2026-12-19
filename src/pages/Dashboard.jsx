@@ -29,7 +29,7 @@ export default function Admin() {
   async function load() {
     const mine = ++asked.current; // an older answer (other filter) arriving late is ignored
     try {
-      const [s, r, l, d] = await Promise.all([get('/api/storage'), get('/api/recordings?' + query.current), get('/api/live'), get('/api/cabins/day')]);
+      const [s, r, l, d] = await Promise.all([get('/api/recordings/storage'), get('/api/recordings?' + query.current), get('/api/recordings/live'), get('/api/recordings/day')]);
       if (mine !== asked.current) return;
       setStorage(s); setData(r); setLive(l); setDay(d); setOffline(false);
     } catch (e) {

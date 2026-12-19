@@ -97,7 +97,7 @@ function Storage({ s, reload, notify }) {
   const [bk, setBk] = useState({ enabled: s.backup.enabled, path: s.backup.path || '' });
   const [sys, setSys] = useState(null);
   useEffect(() => {
-    get('/api/drives').then((d) => setDrives(d.drives)).catch(() => {});
+    get('/api/settings/drives').then((d) => setDrives(d.drives)).catch(() => {});
     get('/api/system').then(setSys).catch(() => {});
   }, []);
   const b = sys?.backup;
@@ -130,7 +130,7 @@ function Storage({ s, reload, notify }) {
             {b.error ? b.error : b.lastOk ? `Last backup ${new Date(b.lastOk).toLocaleString()} · ${b.copied} new file(s)` : 'Waiting for the first backup…'}</p>
         )}
         <div className="form-foot">
-          {s.backup.enabled && <button className="btn ghost" disabled={busy} onClick={() => run(() => post('/api/backup/run'), 'Backup finished').then(() => get('/api/system').then(setSys))}>Back up now</button>}
+          {s.backup.enabled && <button className="btn ghost" disabled={busy} onClick={() => run(() => post('/api/settings/backup/run'), 'Backup finished').then(() => get('/api/system').then(setSys))}>Back up now</button>}
           <button className="btn primary" disabled={busy || (bk.enabled === s.backup.enabled && bk.path === (s.backup.path || ''))} onClick={() => run(() => put('/api/settings/backup', bk), bk.enabled ? 'Backup enabled' : 'Backup disabled').then(reload)}>Save</button>
         </div>
       </section>
@@ -156,7 +156,7 @@ function Admins({ s, me, reload, notify }) {
             <div className="grow"><b>{a.name}{a.id === me?.id && <span className="status ok ml">You</span>}</b><span className="muted small">{a.username}</span></div>
             <div className="row-actions">
               <button className="btn ghost sm" onClick={() => setPw({ id: a.id, name: a.name, password: '' })}><Icon name="key" size={14} />Change password</button>
-              {a.id !== me?.id && <button className="act-btn danger" aria-label="Delete" onClick={() => run(() => del(`/api/admins/${a.id}`), `${a.name} removed`).then(reload)}><Icon name="trash" size={15} /></button>}
+              {a.id !== me?.id && <button className="act-btn danger" aria-label="Delete" onClick={() => run(() => del(`/api/admin/${a.id}`), `${a.name} removed`).then(reload)}><Icon name="trash" size={15} /></button>}
             </div>
           </li>
         ))}
@@ -169,7 +169,7 @@ function Admins({ s, me, reload, notify }) {
           <label className="lbl">Password<input type="password" value={add.password} onChange={(e) => setAdd({ ...add, password: e.target.value })} autoComplete="new-password" placeholder="at least 8 characters" /></label>
           {error && <Alert>{error}</Alert>}
           <div className="modal-actions"><button className="btn ghost" onClick={() => setAdd(null)}>Cancel</button>
-            <button className="btn primary" disabled={busy} onClick={async () => { if (await run(() => post('/api/admins', add), 'Administrator added')) { setAdd(null); reload(); } }}>Create</button></div>
+            <button className="btn primary" disabled={busy} onClick={async () => { if (await run(() => post('/api/admin', add), 'Administrator added')) { setAdd(null); reload(); } }}>Create</button></div>
         </Modal>
       )}
       {pw && (
@@ -178,7 +178,7 @@ function Admins({ s, me, reload, notify }) {
           <label className="lbl">Password<input autoFocus type="password" value={pw.password} onChange={(e) => setPw({ ...pw, password: e.target.value })} autoComplete="new-password" placeholder="at least 8 characters" /></label>
           {error && <Alert>{error}</Alert>}
           <div className="modal-actions"><button className="btn ghost" onClick={() => setPw(null)}>Cancel</button>
-            <button className="btn primary" disabled={busy} onClick={async () => { if (await run(() => put(`/api/admins/${pw.id}/password`, { password: pw.password }), 'Password changed')) setPw(null); }}>Save</button></div>
+            <button className="btn primary" disabled={busy} onClick={async () => { if (await run(() => put(`/api/admin/${pw.id}/password`, { password: pw.password }), 'Password changed')) setPw(null); }}>Save</button></div>
         </Modal>
       )}
     </section>
