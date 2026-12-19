@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import Icon from '../components/Icon.jsx';
 import { BYTES_PER_HOUR, cabinLabel as label, dmy, hm, hms, mb, todayKey } from '../lib/format.js';
 import { get } from '../lib/api.js';
-import { Alert, useToast } from '../components/index.js';
+import { Alert } from '../components/index.js';
 
 export default function Admin() {
   const [storage, setStorage] = useState(null);
@@ -10,7 +10,6 @@ export default function Admin() {
   const [live, setLive] = useState([]);
   const [plan, setPlan] = useState({ cabins: 10, hours: 6 });
   const [offline, setOffline] = useState(false);
-  const [notify, toast] = useToast();
   const asked = useRef(0);
 
   async function load() {
@@ -74,11 +73,31 @@ export default function Admin() {
         </Alert>
       )}
 
+      {live.length > 0 && (
+        <section className="card live-now">
+          <div className="card-head">
+            <h3 className="card-title"><span className="live-dot on" />Live now</h3>
+            <span className="muted small">{live.length} cabin{live.length === 1 ? '' : 's'} recording</span>
+          </div>
+          <div className="live-now-grid">
+            {live.map((l) => (
+              <div key={l.cabin} className={'live-now-cabin' + (l.secondsSinceLastChunk > 12 ? ' warn' : '')}>
+                <b>{label(l.cabin)}</b>
+                <span className="live-now-elapsed">{hms(l.secondsSinceLastChunk)}</span>
+                {l.secondsSinceLastChunk > 12
+                  ? <small className="warn-text">no data for {l.secondsSinceLastChunk}s</small>
+                  : <small>recording</small>}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       <div className="kpis">
         <Kpi icon="video" tone="emerald" label="Recordings saved" value={storage?.count?.toLocaleString() ?? '—'} />
         <Kpi icon="clock" tone="sky" label="Hours recorded" value={storage ? storage.recordedHours.toFixed(1) : '—'} />
         <Kpi icon="users" tone="violet" label="Cabins" value={storage?.cabins ?? '—'} />
-        <Kpi icon="record" tone="rose" label="Recording now" value={live.length} hot={live.length > 0} />
+        <Kpi icon="drive" tone="rose" label="Drive days remaining" value={days == null ? '—' : `≈ ${Math.max(0, Math.round(days)).toLocaleString()}`} />
       </div>
 
       <section className="card">
@@ -139,8 +158,6 @@ export default function Admin() {
           </div>
         </div>
       </section>
-
-      {toast}
     </div>
   );
 }
