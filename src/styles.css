@@ -377,3 +377,11 @@ tr.is-hidden td:last-child { opacity: 1; }
 .sidebar.collapsed nav a { justify-content: center; padding: 10px; }
 .sidebar.collapsed .side-user { justify-content: center; gap: 0; padding: 8px; }
 .sidebar.collapsed .side-foot { gap: 10px; }
+
+.side-foot-collapsed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+}

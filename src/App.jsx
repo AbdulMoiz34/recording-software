@@ -103,7 +103,29 @@ function AdminApp({ status, server }) {
 
   return (
     <div className="shell">
-      <Sidebar>
+      <Sidebar footer={(collapsed) => (
+        <>
+          {collapsed ? (
+            <div className="side-foot-collapsed">
+              <span className={'avatar sm tone-' + tone(admin.name)}>{initials(admin.name)}</span>
+              <button className="icon-btn dark" title="Sign out" aria-label="Sign out" onClick={() => signOut()}>
+                <Icon name="logout" size={16} />
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="side-user">
+                <span className={'avatar sm tone-' + tone(admin.name)}>{initials(admin.name)}</span>
+                <span className="grow"><b>{admin.name}</b><small>Administrator</small></span>
+                <button className="icon-btn dark" title="Sign out" aria-label="Sign out" onClick={() => signOut()}>
+                  <Icon name="logout" size={16} />
+                </button>
+              </div>
+              <ServerChip server={server} />
+            </>
+          )}
+        </>
+      )}>
         <a href="#/admin" className="brand">
           <Logo /><span><b>{APP_NAME}</b><small>{status.schoolName}</small></span>
         </a>
@@ -114,16 +136,6 @@ function AdminApp({ status, server }) {
             </a>
           ))}
         </nav>
-        <div className="side-foot">
-          <div className="side-user">
-            <span className={'avatar sm tone-' + tone(admin.name)}>{initials(admin.name)}</span>
-            <span className="grow"><b>{admin.name}</b><small>Administrator</small></span>
-            <button className="icon-btn dark" title="Sign out" aria-label="Sign out" onClick={() => signOut()}>
-              <Icon name="logout" size={16} />
-            </button>
-          </div>
-          <ServerChip server={server} />
-        </div>
       </Sidebar>
       <main className="content">
         {page === 'admin' && <Dashboard />}

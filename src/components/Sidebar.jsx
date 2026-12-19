@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
 import Icon from './Icon.jsx';
 
-export function Sidebar({ children }) {
+export function Sidebar({ children, footer }) {
   const [collapsed, setCollapsed] = useState(false);
 
-  // Keep the shell grid in sync so the content column resizes smoothly
   useEffect(() => {
     document.querySelector('.shell')?.classList.toggle('sidebar-collapsed', collapsed);
   }, [collapsed]);
@@ -20,6 +19,11 @@ export function Sidebar({ children }) {
         <Icon name={collapsed ? 'chevronRight' : 'chevronLeft'} size={15} />
       </button>
       {children}
+      {footer && (
+        <div className="side-foot">
+          {footer(collapsed)}
+        </div>
+      )}
     </aside>
   );
 }
