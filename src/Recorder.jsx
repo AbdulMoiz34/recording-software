@@ -12,6 +12,7 @@ const QUALITY = {
   class: { fps: 5, video: 250_000, audio: 48_000 },
   smooth: { fps: 15, video: 1_000_000, audio: 64_000 },
 };
+const SEGMENT_MS = 30 * 60_000;
 const DEVICE_KEY = 'tl-cabin';
 const insecureMsg = 'Screen recording needs the secure address (https://…:4443). Ask the administrator: it is shown in System → Connect a Chromebook.';
 
@@ -250,29 +251,15 @@ export default function Recorder() {
       return;
     }
     if (!c.current || c.stopping) { display.getTracks().forEach((t) => t.stop()); return; }
-    
-    c.display?.getTracks().forEach((t) => t.stop());
     c.display = display;
-    
     if (display.getAudioTracks().length) c.addSound(display.getAudioTracks());
-    
-    const oldVideoTrack = c.stream.getVideoTracks()[0];
-    const newVideoTrack = display.getVideoTracks()[0];
-    
-    if (oldVideoTrack) {
-      c.stream.removeTrack(oldVideoTrack);
-      oldVideoTrack.stop();
-    }
-    
-    if (newVideoTrack) {
-      c.stream.addTrack(newVideoTrack);
-    }
-    
+    c.stream = new MediaStream([...display.getVideoTracks(), ...c.dest.stream.getAudioTracks()]);
     c.screenLost = false;
+    rotate();
     watchScreen(display);
     showPreview(display);
     setScreenLost(false);
-    clog('info', 'resume: screen video track added to existing recording, continuing same segment');
+    clog('info', 'resume: the screen is recorded again');
   }
 
   function recorderFailed(rec) {
