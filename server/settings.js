@@ -129,10 +129,13 @@ export function endSessions(acc) { acc.sv = (acc.sv || 0) + 1; }
 export function setSession(req, res, id) {
   const sv = settings.admins.find((x) => x.id === id)?.sv || 0;
   const token = sign({ k: 'admin', id, sv, exp: Date.now() + SESSION_MS });
-  res.append('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MS / 1000}${req.secure ? '; Secure' : ''}`);
+  // SameSite=Lax so the cookie is sent on same-origin requests from other
+  // devices on the school network (HTTP). Strict would block it for any
+  // device that is not the one that set it.
+  res.append('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MS / 1000}${req.secure ? '; Secure' : ''}`);
 }
 export function clearSession(res) {
-  res.append('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+  res.append('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
 }
 
 export function currentAdmin(req) {
