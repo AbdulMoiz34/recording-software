@@ -122,6 +122,15 @@ code.fp { display: block; margin: 6px 0; word-break: break-all; font-size: 12px;
 .code-card { display: grid; gap: 4px; padding: 16px 18px; margin: 14px 0; border-radius: 14px; background: var(--emerald-50, #ecfdf5); border: 1px solid var(--emerald-200, #a7f3d0); }
 .code-card b { font-size: 30px; letter-spacing: 6px; }
 .code-card span { font-size: 13px; color: var(--muted, #64748b); }
+/* live now section */
+.live-now { border-color: var(--rose-300, #fda4af); background: linear-gradient(180deg, #fff, #fff6f6); margin-bottom: 18px; }
+.live-now-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
+.live-now-cabin { display: grid; gap: 2px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--rose-300, #fda4af); background: #fff; }
+.live-now-cabin.warn { border-color: var(--warn, #f59e0b); background: #fffbeb; }
+.live-now-cabin b { font-size: 14px; font-weight: 700; }
+.live-now-elapsed { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--rose-600, #e11d48); }
+.live-now-cabin.warn .live-now-elapsed { color: var(--warn, #f59e0b); }
+.live-now-cabin small { color: var(--muted, #64748b); font-size: 12px; }
 /* today by cabin */
 .cabins { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .cabin { display: grid; gap: 2px; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line, #e2e8f0); background: var(--card, #fff); cursor: pointer; font: inherit; color: inherit; }

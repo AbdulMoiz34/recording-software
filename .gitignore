@@ -17,3 +17,4 @@ Thumbs.db
 # local tools and secrets
 .claude/
 .env
+.agents/
