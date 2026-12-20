@@ -3,7 +3,7 @@ import path from 'node:path';
 import * as S from '../settings.js';
 import * as st from '../store.js';
 import * as jobs from '../jobs.js';
-import { needAdmin, setupOrAdmin, err } from '../middleware/auth.js';
+import { needLaptopAdmin, setupOrAdmin, err } from '../middleware/auth.js';
 
 const BAD_CODE = 'The academy code needs 4 to 20 letters or digits.';
 const validCode = (c) => /^[A-Za-z0-9]{4,20}$/.test(String(c || ''));
@@ -11,7 +11,7 @@ const validCode = (c) => /^[A-Za-z0-9]{4,20}$/.test(String(c || ''));
 const router = Router();
 export default router;
 
-router.get('/', needAdmin, (_req, res) => {
+router.get('/', needLaptopAdmin, (_req, res) => {
   res.json(S.publicSettings());
 });
 
@@ -23,7 +23,7 @@ router.post('/check-folder', setupOrAdmin, async (req, res) => {
   res.json(await st.checkFolder(String(req.body?.path || '').trim()));
 });
 
-router.put('/general', needAdmin, (req, res) => {
+router.put('/general', needLaptopAdmin, (req, res) => {
   const b = req.body || {};
   S.update((s) => {
     if (b.schoolName != null && String(b.schoolName).trim()) s.school.name = String(b.schoolName).trim();
@@ -33,7 +33,7 @@ router.put('/general', needAdmin, (req, res) => {
   res.json(S.publicSettings());
 });
 
-router.put('/academy-code', needAdmin, (req, res) => {
+router.put('/academy-code', needLaptopAdmin, (req, res) => {
   if (!validCode(req.body?.code)) return err(res, 400, BAD_CODE);
   S.update((s) => {
     s.academyCode = S.hash(String(req.body.code));
@@ -43,7 +43,7 @@ router.put('/academy-code', needAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-router.put('/storage', needAdmin, async (req, res) => {
+router.put('/storage', needLaptopAdmin, async (req, res) => {
   const target = String(req.body?.path || '').trim();
   if (st.liveRecordings().length) return err(res, 409, 'A cabin is recording. Change the folder when nobody is recording.');
   const check = await st.checkFolder(target, { create: true });
@@ -54,7 +54,7 @@ router.put('/storage', needAdmin, async (req, res) => {
   res.json(S.publicSettings());
 });
 
-router.put('/backup', needAdmin, async (req, res) => {
+router.put('/backup', needLaptopAdmin, async (req, res) => {
   const enabled = !!req.body?.enabled;
   const p = String(req.body?.path || '').trim();
   if (enabled) {
@@ -68,6 +68,6 @@ router.put('/backup', needAdmin, async (req, res) => {
   res.json(S.publicSettings());
 });
 
-router.post('/backup/run', needAdmin, async (_req, res) => {
+router.post('/backup/run', needLaptopAdmin, async (_req, res) => {
   res.json(await jobs.runBackup());
 });

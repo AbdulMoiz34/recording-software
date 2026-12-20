@@ -89,8 +89,10 @@ function AdminApp({ status, server }) {
     { id: 'admin', label: 'Dashboard', icon: 'grid' },
     { id: 'cabins', label: 'Cabins', icon: 'laptop' },
     { id: 'recordings', label: 'Recordings', icon: 'video' },
-    { id: 'settings', label: 'Settings', icon: 'settings' },
+    // Settings only on the admin laptop itself (the server refuses it from other devices too)
+    ...(admin?.canSettings ? [{ id: 'settings', label: 'Settings', icon: 'settings' }] : []),
   ];
+  const shown = nav.some((n) => n.id === page) ? page : 'admin';
 
   if (admin === undefined) return <Splash>Loading…</Splash>;
   if (!admin) {
@@ -132,17 +134,17 @@ function AdminApp({ status, server }) {
         </a>
         <nav>
           {nav.map((n) => (
-            <a key={n.id} href={'#/' + n.id} className={page === n.id ? 'on' : ''}>
+            <a key={n.id} href={'#/' + n.id} className={shown === n.id ? 'on' : ''}>
               <Icon name={n.icon} /><span>{n.label}</span>
             </a>
           ))}
         </nav>
       </Sidebar>
       <main className="content">
-        {page === 'admin' && <Dashboard />}
-        {page === 'cabins' && <Cabins />}
-        {page === 'recordings' && <Recordings />}
-        {page === 'settings' && <Settings me={admin} />}
+        {shown === 'admin' && <Dashboard />}
+        {shown === 'cabins' && <Cabins />}
+        {shown === 'recordings' && <Recordings />}
+        {shown === 'settings' && <Settings me={admin} />}
       </main>
     </div>
   );

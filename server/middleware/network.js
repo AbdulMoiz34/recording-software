@@ -1,9 +1,12 @@
 // Network identity helpers used by route guards and UI routing.
+import os from 'node:os';
 
-// True only for the local machine — used to decide whether admin:true in /api/status.
-export const isLocalhost = (req) => {
-  const ip = req.socket.remoteAddress || '';
-  return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip);
+// True for the admin laptop itself: localhost, or one of its own addresses (opened via its Wi-Fi IP).
+// Only there can Settings and administrators be seen or changed.
+export const isAdminLaptop = (req) => {
+  const ip = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  if (ip === '127.0.0.1' || ip === '::1') return true;
+  return Object.values(os.networkInterfaces()).flat().some((n) => n?.address === ip);
 };
 
 // True for the local machine AND any device on the same private WiFi (RFC 1918).
