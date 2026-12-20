@@ -3,7 +3,7 @@ import os from 'node:os';
 import * as S from '../settings.js';
 import * as st from '../store.js';
 import * as jobs from '../jobs.js';
-import { needAdmin } from '../middleware/auth.js';
+import { needAdmin, needLaptopAdmin } from '../middleware/auth.js';
 import { isPrivateNetwork } from '../middleware/network.js';
 
 const router = Router();
@@ -14,7 +14,7 @@ router.get('/network', needAdmin, (req, res) => {
   res.json(req.app.locals.network());
 });
 
-router.get('/system', needAdmin, async (req, res) => {
+router.get('/system', needLaptopAdmin, async (req, res) => {
   const disk = st.available ? await st.diskSpace(st.P.root) : null;
   const s = st.stats();
   res.json({

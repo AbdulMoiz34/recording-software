@@ -1,13 +1,16 @@
 import { Router } from 'express';
 import * as S from '../settings.js';
 import * as st from '../store.js';
-import { needAdmin, err } from '../middleware/auth.js';
-import { isPrivateNetwork } from '../middleware/network.js';
+import { needAdmin, needLaptopAdmin, err } from '../middleware/auth.js';
+import { isAdminLaptop, isPrivateNetwork } from '../middleware/network.js';
 
 const ADMIN_HERE_ONLY = 'The administration is only available on the admin laptop or the same private network.';
 
 const router = Router();
 export default router;
+
+// What the dashboard shows: Settings only on the admin laptop itself
+const view = (req, a) => ({ id: a.id, username: a.username, name: a.name, canSettings: isAdminLaptop(req) });
 
 router.post('/login', (req, res) => {
   if (!isPrivateNetwork(req)) {
@@ -28,7 +31,7 @@ router.post('/login', (req, res) => {
   S.succeeded(key);
   S.setSession(req, res, a.id);
   st.log(`ADMIN sign-in: ${a.username}`);
-  res.json({ ok: true, admin: { id: a.id, username: a.username, name: a.name } });
+  res.json({ ok: true, admin: view(req, a) });
 });
 
 router.post('/logout', (_req, res) => {
@@ -37,10 +40,10 @@ router.post('/logout', (_req, res) => {
 });
 
 router.get('/me', needAdmin, (req, res) => {
-  res.json({ id: req.admin.id, username: req.admin.username, name: req.admin.name });
+  res.json(view(req, req.admin));
 });
 
-router.post('/', needAdmin, (req, res) => {
+router.post('/', needLaptopAdmin, (req, res) => {
   const b = req.body || {};
   const problem = S.credentialsProblem(b.username, b.password);
   if (problem) return err(res, 400, problem);
@@ -51,7 +54,7 @@ router.post('/', needAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-router.put('/:id/password', needAdmin, (req, res) => {
+router.put('/:id/password', needLaptopAdmin, (req, res) => {
   const a = S.get().admins.find((x) => x.id === req.params.id);
   if (!a) return err(res, 404, 'not found');
   const problem = S.credentialsProblem(a.username, req.body?.password);
@@ -62,7 +65,7 @@ router.put('/:id/password', needAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-router.delete('/:id', needAdmin, (req, res) => {
+router.delete('/:id', needLaptopAdmin, (req, res) => {
   const a = S.get().admins.find((x) => x.id === req.params.id);
   if (!a) return err(res, 404, 'not found');
   if (a.id === req.admin.id) return err(res, 400, 'You cannot delete your own account.');
