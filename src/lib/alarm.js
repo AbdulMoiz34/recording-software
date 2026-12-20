@@ -8,8 +8,8 @@ export function startAlarm(heading, text) {
     ctx = new AudioContext();
     ctx.resume().catch(() => {});
     const t0 = ctx.currentTime + 0.05;
-    // beep every 4 s for the first 2 minutes, then every 30 s, for up to 10 minutes
-    for (let i = 0, t = 0; t < 600; t += i++ < 30 ? 4 : 30) { beep(t0 + t, 880); beep(t0 + t + 0.3, 660); }
+    // beep every 4 s for the first 2 minutes, then every 30 s, for up to an hour (until Resume or Stop)
+    for (let i = 0, t = 0; t < 3600; t += i++ < 30 ? 4 : 30) { beep(t0 + t, 880); beep(t0 + t + 0.3, 660); }
   } catch { /* no audio device */ }
   try {
     if (Notification.permission === 'granted') {
