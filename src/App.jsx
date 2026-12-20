@@ -35,9 +35,6 @@ function RecorderApp({ status, server }) {
       <header className="rec-bar">
         <span className="brand"><Logo /><span><b>{APP_NAME}</b><small>{status.schoolName}</small></span></span>
         <span className="grow" />
-        <a className="help-link" href="/docs/teacher-guide.html" target="_blank" rel="noreferrer">
-          <Icon name="help" size={15} />Help
-        </a>
         <ServerChip server={server} />
       </header>
       <main className="content"><Recorder /></main>
