@@ -7,6 +7,7 @@ import { cabinNumber, cabinLabel, hms, mb } from './lib/format.js';
 import { api, get, post } from './lib/api.js';
 import { clog } from './lib/clientlog.js';
 import { askNotifications, canAskNotifications, startAlarm, stopAlarm } from './lib/alarm.js';
+import { createRelay, relaySupported } from './lib/screenRelay.js';
 
 // "class": enough to see and hear a video class, small files (default) · "smooth": fluid video
 const QUALITY = {
@@ -14,6 +15,7 @@ const QUALITY = {
   smooth: { fps: 15, video: 1_000_000, audio: 64_000 },
 };
 const SEGMENT_MS = 30 * 60_000; // split into a new file every 30 minutes
+const PAUSED_TEXT = 'Screen sharing paused - voice still recording';
 const DEVICE_KEY = 'tl-cabin';
 const insecureMsg = 'This page needs the secure address (https://…:4443) to record your screen. Ask your administrator for the correct link.';
 
@@ -82,6 +84,8 @@ export default function Recorder() {
     cancelAnimationFrame(c.raf);
     c.display?.getTracks().forEach((t) => t.stop());
     c.mic?.getTracks().forEach((t) => t.stop());
+    c.relay?.stop();
+    c.relay = null;
     c.audioCtx?.close().catch(() => {});
     if (levelRef.current) levelRef.current.style.transform = 'scaleX(0)';
   }
@@ -124,7 +128,18 @@ export default function Recorder() {
       c.addSound = (tracks) => { const src = c.audioCtx.createMediaStreamSource(new MediaStream(tracks)); src.connect(dest); src.connect(analyser); };
       if (systemAudio) c.addSound(c.display.getAudioTracks());
       if (c.mic) c.addSound(c.mic.getAudioTracks());
-      c.stream = new MediaStream([...c.display.getVideoTracks(), ...dest.stream.getAudioTracks()]);
+      // Record the relay, so Resume continues the same file (Chrome). Elsewhere: the screen itself.
+      c.relay = null;
+      if (relaySupported()) {
+        try {
+          c.relay = createRelay((e) => clog('warn', 'screen relay: ' + (e?.message || e)));
+          c.relay.feed(c.display.getVideoTracks()[0]);
+        } catch (e) {
+          clog('warn', 'screen relay not available, Resume will start a new file: ' + (e?.message || e));
+          c.relay = null;
+        }
+      }
+      c.stream = new MediaStream([...(c.relay ? [c.relay.track] : c.display.getVideoTracks()), ...dest.stream.getAudioTracks()]);
       const keepAwake = () => { if (c.audioCtx.state === 'suspended') c.audioCtx.resume().catch(() => {}); };
       c.audioCtx.onstatechange = keepAwake;
       keepAwake();
@@ -182,6 +197,8 @@ export default function Recorder() {
       if (c.lastPiece && now - c.lastPiece > 15_000) clog('warn', `slow Chromebook: ${Math.round((now - c.lastPiece) / 1000)} s between pieces (expected 5 s)`);
       c.lastPiece = now;
       if (e.data.size) c.uploader.push({ type: 'chunk', cabin, auth: token, segmentId, seq: seq++, blob: e.data });
+      // the 30-minute cut is also checked here: a timer can run late on a busy Chromebook
+      if (now - startedAt >= SEGMENT_MS && c.current?.rec === rec) rotate();
     };
     const stopped = new Promise((res) => {
       rec.onstop = () => {
@@ -200,8 +217,18 @@ export default function Recorder() {
   }
 
   function rotate() {
-    const old = r.current.current;
-    startSegment();
+    const c = r.current;
+    const old = c.current;
+    if (!old || c.stopping) return;
+    try {
+      startSegment();
+    } catch (e) {
+      // keep recording into the current file and try again: never stop because of a failed split
+      clog('error', 'could not start the next file, trying again in 10 s: ' + (e?.message || e));
+      clearTimeout(c.rotateTimer);
+      c.rotateTimer = setTimeout(rotate, 10_000);
+      return;
+    }
     if (old.rec.state !== 'inactive') old.rec.stop();
   }
 
@@ -224,29 +251,20 @@ export default function Recorder() {
     const c = r.current;
     if (!c.current || c.stopping || c.screenLost) return;
     c.screenLost = true;
-    clog('warn', `screen share ended: ${device.cabin} continuing with audio only`);
-    // Keep the existing MediaRecorder running — it already has audio tracks
-    // from the mixer. The video track ending is enough for MediaRecorder to
-    // drop it; audio continues in the same segment file without a split.
+    clog('warn', `screen share ended: ${device.cabin} continuing with voice only`);
+    // The recording goes on in the same file: the voice, and a "paused" picture instead of the screen.
+    // It never stops by itself: only the teacher's Stop ends it.
+    c.relay?.pause(PAUSED_TEXT);
     setScreenLost(true);
     startAlarm(
       'Screen sharing stopped',
-      `${device.label}: Your screen is no longer being recorded. This can happen when you end a Google Meet or Teams call. Press "Resume screen recording" to continue — your voice is still being recorded. If you do not resume within 5 minutes, the recording will stop automatically.`
+      `${device.label}: Your screen is no longer being recorded. This can happen when you end a Google Meet or Teams call. Press "Resume screen recording" to continue — your voice is still being recorded.`
     );
-    clearTimeout(c.autoStopTimer);
-    c.autoStopTimer = setTimeout(() => {
-      if (c.screenLost && c.current && !c.stopping) {
-        clog('info', 'auto-stop: screen not resumed within 5 minutes');
-        setWarn('Recording stopped automatically because the screen was not resumed within 5 minutes.');
-        stop();
-      }
-    }, 5 * 60 * 1000);
   }
 
   async function resume() {
     const c = r.current;
     stopAlarm();
-    clearTimeout(c.autoStopTimer);
     let display;
     try {
       display = await navigator.mediaDevices.getDisplayMedia(screenOptions(c.quality));
@@ -260,28 +278,28 @@ export default function Recorder() {
     c.display = display;
 
     if (display.getAudioTracks().length) c.addSound(display.getAudioTracks());
-
-    const elapsed = Date.now() - c.segmentStartedAt;
-    const remaining = Math.max(5000, SEGMENT_MS - elapsed);
-
-    c.stream = new MediaStream([...display.getVideoTracks(), ...c.dest.stream.getAudioTracks()]);
     c.screenLost = false;
 
-    // Stop the old recorder BEFORE starting the new one so their
-    // ondataavailable callbacks never overlap in the uploader queue.
-    const old = c.current;
-    if (old.rec.state !== 'inactive') old.rec.stop();
-
-    // Start the new segment then immediately override the rotation timer
-    // with the remaining time so the 30-min boundary is respected.
-    startSegment();
-    clearTimeout(c.rotateTimer);
-    c.rotateTimer = setTimeout(rotate, remaining);
+    if (c.relay) {
+      // Chrome: the new screen goes into the same recording, the same file
+      c.relay.feed(display.getVideoTracks()[0]);
+      clog('info', 'resume: screen restored in the same file');
+    } else {
+      // Other browsers cannot switch the screen of a running recorder: a new file starts,
+      // and the 30-minute split keeps its usual time
+      const remaining = Math.max(5000, SEGMENT_MS - (Date.now() - c.segmentStartedAt));
+      c.stream = new MediaStream([...display.getVideoTracks(), ...c.dest.stream.getAudioTracks()]);
+      const old = c.current;
+      if (old.rec.state !== 'inactive') old.rec.stop();
+      startSegment();
+      clearTimeout(c.rotateTimer);
+      c.rotateTimer = setTimeout(rotate, remaining);
+      clog('info', `resume: screen restored in a new file, next split in ${Math.round(remaining / 1000)}s`);
+    }
 
     watchScreen(display);
     showPreview(display);
     setScreenLost(false);
-    clog('info', `resume: screen restored, new segment started, rotation in ${Math.round(remaining / 1000)}s`);
   }
 
   function recorderFailed(rec) {
