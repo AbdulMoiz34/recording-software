@@ -46,6 +46,7 @@ export default function Recorder() {
   const [net, setNet] = useState({ queued: 0, pendingBytes: 0, online: true, uploaded: 0 });
   const [saved, setSaved] = useState([]);
   const [screenLost, setScreenLost] = useState(false);
+  const [noStudents, setNoStudents] = useState(false); // the computer's sound (students' voices) is not shared
   const [previewPaused, setPreviewPaused] = useState(false);
   const [askAlerts, setAskAlerts] = useState(canAskNotifications);
 
@@ -92,7 +93,7 @@ export default function Recorder() {
 
   async function start() {
     stopAlarm();
-    setError(''); setWarn(''); setSaved([]); setScreenLost(false);
+    setError(''); setWarn(''); setSaved([]); setScreenLost(false); setNoStudents(false);
     if (!window.isSecureContext || !navigator.mediaDevices?.getDisplayMedia) { setError(insecureMsg); return; }
     setState('starting');
     const c = r.current;
@@ -116,7 +117,7 @@ export default function Recorder() {
       clog('info', 'start: microphone refused: ' + (e?.name || ''));
     }
     if (!systemAudio && !c.mic) setWarn('No audio is being recorded. Please allow the microphone and turn on "Also share system audio" in Chrome\'s sharing window.');
-    else if (!systemAudio) setWarn('Student voices may not be recorded. Next time, turn on "Also share system audio" in Chrome\'s sharing window.');
+    else if (!systemAudio) setNoStudents(true);
     else if (!c.mic) setWarn('Your microphone is not available. Your voice is only captured through the computer\'s system audio.');
 
     try {
@@ -158,10 +159,12 @@ export default function Recorder() {
       c.failures = [];
       c.lastPiece = 0;
       c.screenLost = false;
+      c.hadStudents = systemAudio;
       c.mime = pickMime(VIDEO_MIMES);
       setElapsed(0);
       startSegment();
       watchScreen(c.display);
+      watchSound(c.display);
       setState('recording');
       clog('info', `start: recording ${device.cabin} (${c.mime || 'browser default'})`);
     } catch (e) {
@@ -262,9 +265,35 @@ export default function Recorder() {
     );
   }
 
+  // The computer's sound can also end while the screen is still shared
+  function watchSound(display) {
+    const c = r.current;
+    display.getAudioTracks()[0]?.addEventListener('ended', () => {
+      // when the whole share ends, onScreenLost handles it: give its event a moment to arrive
+      setTimeout(() => { if (c.current && !c.stopping && !c.screenLost && c.display === display) studentsLost('system audio ended'); }, 1000);
+    });
+  }
+
+  function studentsLost(why) {
+    clog('warn', `students' voices are not recorded: ${why}`);
+    setNoStudents(true);
+    startAlarm(
+      'Students not recorded',
+      `${device.label}: The students' voices are not being recorded. Press "Share again with audio" and turn on "Also share system audio".`
+    );
+  }
+
+  // Brings the screen back after it was lost, or shares it again to add the computer's sound
   async function resume() {
     const c = r.current;
     stopAlarm();
+    if (!c.screenLost) {
+      // End the old share before asking: ChromeOS ends every share when one stops, the new one too
+      c.screenLost = true;
+      c.display?.getTracks().forEach((t) => t.stop());
+      c.relay?.pause(PAUSED_TEXT);
+      setScreenLost(true);
+    }
     let display;
     try {
       display = await navigator.mediaDevices.getDisplayMedia(screenOptions(c.quality));
@@ -277,8 +306,10 @@ export default function Recorder() {
     c.display?.getTracks().forEach((t) => t.stop());
     c.display = display;
 
-    if (display.getAudioTracks().length) c.addSound(display.getAudioTracks());
+    const systemAudio = display.getAudioTracks().length > 0;
+    if (systemAudio) c.addSound(display.getAudioTracks());
     c.screenLost = false;
+    clog('info', `resume: system audio: ${systemAudio}`);
 
     if (c.relay) {
       // Chrome: the new screen goes into the same recording, the same file
@@ -297,9 +328,14 @@ export default function Recorder() {
       clog('info', `resume: screen restored in a new file, next split in ${Math.round(remaining / 1000)}s`);
     }
 
+    setScreenLost(false);
+    setNoStudents(!systemAudio);
+    // No alarm where the computer's sound was never available (it was not shared at Start either)
+    if (!systemAudio && c.hadStudents) studentsLost('"Also share system audio" was off at Resume');
+    if (systemAudio) c.hadStudents = true;
+    watchSound(display);
     watchScreen(display);
     showPreview(display);
-    setScreenLost(false);
   }
 
   function recorderFailed(rec) {
@@ -327,6 +363,7 @@ export default function Recorder() {
     c.current = null;
     c.stopping = false;
     setScreenLost(false);
+    setNoStudents(false);
     setPreviewPaused(false);
     setState('idle');
   }
@@ -363,7 +400,12 @@ export default function Recorder() {
       {!net.authLost && !net.online && net.lastError && net.queued > 0 && <Alert kind="warn" icon="wifiOff">Wi-Fi is not reachable right now ({net.lastError}). {net.queued} piece(s) are safely saved on this device and will upload automatically when the connection comes back.</Alert>}
       {screenLost && (
         <Alert icon="monitor" action={<button className="btn primary" onClick={resume}>Resume screen recording</button>}>
-          <b>Your screen is no longer being recorded.</b> This usually happens when a Google Meet or Teams call ends. Your voice is still being recorded — press Resume to bring the screen back.
+          <b>Your screen is no longer being recorded.</b> This usually happens when a Google Meet or Teams call ends. Your voice is still being recorded — press Resume to bring the screen back, and turn on <b>Also share system audio</b> so the students are recorded too.
+        </Alert>
+      )}
+      {noStudents && !screenLost && (
+        <Alert icon="mic" action={<button className="btn primary" onClick={resume}>Share again with audio</button>}>
+          <b>The students&apos; voices are not being recorded.</b> Press the button, choose <b>Entire screen</b> and turn on <b>Also share system audio</b> before you press Share.
         </Alert>
       )}
       {restored > 0 && !busy && (net.queued > 0
