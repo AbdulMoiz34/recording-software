@@ -207,6 +207,7 @@ async function writeMeta(l) {
     cabin: l.cabin, segmentId: l.id, sessionId: l.sessionId, startedAt: l.startedAt, endedAt: new Date(l.lastChunkAt).toISOString(),
     durationSec: l.durationSec ?? elapsedSec(l),
     bytes: l.bytes, pieces: l.nextSeq, ...(l.note ? { note: l.note } : {}), ...(l.hidden ? { hidden: true } : {}),
+    ...(l.watchedAt ? { watchedBy: l.watchedBy, watchedAt: new Date(l.watchedAt).toISOString() } : {}),
   };
   await writeFileAtomic(metaPath(l), JSON.stringify(meta, null, 2));
 }
@@ -278,6 +279,21 @@ export async function setHidden(abs, hidden) {
   return true;
 }
 
+// by = the admin's name, or null for "not watched". The first admin who watched it is kept.
+export async function setWatched(abs, by) {
+  const rel = relOf(abs);
+  const found = idx.byRel(rel);
+  if (!found) return false;
+  return withLock(found.id || rel, async () => {
+    const l = idx.byRel(rel);
+    if (!l) return false;
+    if (by ? l.watchedAt : !l.watchedAt) return true;
+    idx.setWatched(rel, by, by ? Date.now() : null);
+    if (l.status !== 'stray') await writeMeta(idx.byRel(rel)).catch((e) => log(`sidecar ${rel}: ${e.message}`));
+    return true;
+  });
+}
+
 export const liveRecordings = () => (available ? idx.openRecordings().filter(isLive) : []);
 export const staleRecordings = (before) => (available ? idx.staleOpen(before) : []);
 
@@ -304,7 +320,7 @@ function toApi(l) {
     durationSec: l.durationSec ?? (l.status === 'closed' ? elapsedSec(l) : null),
     startedAt: l.startedAt,
     status: l.status === 'closed' ? 'saved' : isLive(l) ? 'recording' : 'incomplete',
-    note: l.note || '', hidden: l.hidden,
+    note: l.note || '', hidden: l.hidden, watchedBy: l.watchedBy, watchedAt: l.watchedAt,
   };
 }
 export const stats = () => (available ? idx.stats() : null);
@@ -353,6 +369,7 @@ async function doSync(why) {
       note: meta.note || '', bytes: adopt ? meta.bytes : f.size,
       nextSeq: adopt ? meta.pieces : (!f.part && meta.pieces != null && meta.bytes === f.size ? meta.pieces : null),
       status: adopt ? 'open' : (f.part ? 'stray' : 'closed'), hidden: !!meta.hidden,
+      watchedBy: meta.watchedBy, watchedAt: Date.parse(meta.watchedAt) || null,
     });
   }
   let added = 0, removed = 0, fixed = 0;

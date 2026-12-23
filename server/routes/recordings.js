@@ -25,7 +25,8 @@ router.get('/', needAdmin, (req, res) => {
   const limit = Math.max(1, Math.min(500, Number(q.limit) || 50));
   const offset = Math.max(0, Number(q.offset) || 0);
   const hidden = ['visible', 'all', 'only'].includes(q.hidden) ? q.hidden : 'visible';
-  res.json(st.listRecordings({ cabin: S.cabinName(q.cabin) || '', dateKey: dateParam(q.date), hidden }, limit, offset));
+  const watched = ['yes', 'no'].includes(q.watched) ? q.watched : '';
+  res.json(st.listRecordings({ cabin: S.cabinName(q.cabin) || '', dateKey: dateParam(q.date), hidden, watched }, limit, offset));
 });
 
 router.get('/live', needAdmin, (_req, res) => {
@@ -65,6 +66,16 @@ router.post('/hide', needAdmin, needStorage, async (req, res) => {
   const hide = req.body?.hidden !== false;
   if (!(await st.setHidden(abs, hide))) return err(res, 404, 'not found');
   st.log(`${hide ? 'HIDE' : 'SHOW'} ${req.body.path} (by ${req.admin.username})`);
+  res.json({ ok: true });
+});
+
+// Watched mark, shared by all admins. A recording still in progress cannot be marked.
+router.post('/watched', needAdmin, needStorage, async (req, res) => {
+  const abs = st.resolveRecording(req.body?.path);
+  if (!abs) return err(res, 404, 'not found');
+  if (st.liveRecordings().some((l) => st.partPath(l) === abs)) return err(res, 409, 'This file is being recorded right now.');
+  const by = req.body?.watched === false ? null : (req.admin.name || req.admin.username);
+  if (!(await st.setWatched(abs, by))) return err(res, 404, 'not found');
   res.json({ ok: true });
 });
 

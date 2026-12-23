@@ -4,6 +4,7 @@ import { cabinLabel as label, cabinNumber, dmy, hms, mb } from '../lib/format.js
 import { get, post as apiPost } from '../lib/api.js';
 
 const PAGE = 50;
+const WATCHED_AFTER = 10; // seconds of playing before a recording counts as watched
 const EMPTY = { items: [], total: 0, hiddenCount: 0, facets: { cabins: [], dates: [] } };
 
 function parseHashFilter() {
@@ -53,6 +54,7 @@ export default function Recordings() {
     });
     if (filter.cabin) p.set('cabin', filter.cabin);
     if (filter.date) p.set('date', filter.date);
+    if (filter.watched) p.set('watched', filter.watched);
     query.current = p.toString();
     load();
   }, [filter, page, showHidden]);
@@ -106,6 +108,16 @@ export default function Recordings() {
     }
   }
 
+  async function setWatched(x, watched) {
+    try {
+      await apiPost('/api/recordings/watched', { path: x.path, watched });
+      await load();
+      if (!watched) notify(`${x.file} marked as not watched`);
+    } catch (e) {
+      notify('Could not change it: ' + e.message);
+    }
+  }
+
   async function remove(x) {
     setConfirmDel(null);
     if (playing?.path === x.path) setPlaying(null);
@@ -121,7 +133,7 @@ export default function Recordings() {
   const shown = data.items;
   const from = data.total ? page * PAGE + 1 : 0;
   const to = Math.min(data.total, (page + 1) * PAGE);
-  const filtered = filter.cabin || filter.date;
+  const filtered = filter.cabin || filter.date || filter.watched;
 
   return (
     <div className="page">
@@ -162,6 +174,11 @@ export default function Recordings() {
             <option value="">All dates</option>
             {data.facets.dates.map((d) => <option key={d} value={d}>{dmy(d)}</option>)}
           </select>
+          <select value={filter.watched || ''} onChange={(e) => setF({ ...filter, watched: e.target.value })}>
+            <option value="">Watched or not</option>
+            <option value="no">Not watched</option>
+            <option value="yes">Watched</option>
+          </select>
           {filtered && <button className="link" onClick={() => setF({ cabin: '', date: '' })}>Clear</button>}
         </div>
         {data.hiddenCount > 0 && (
@@ -176,18 +193,19 @@ export default function Recordings() {
         {shown.length === 0 ? (
           <div className="empty">
             <div className="empty-ic"><Icon name="folder" size={22} /></div>
-            <b>{filtered ? 'No recording for this cabin and date' : 'No recording yet'}</b>
-            <span>{filtered ? 'Choose another cabin or date.' : 'Recordings appear here when a cabin presses Start.'}</span>
+            <b>{filtered ? 'No recording matches these filters' : 'No recording yet'}</b>
+            <span>{filtered ? 'Choose another filter, or press Clear.' : 'Recordings appear here when a cabin presses Start.'}</span>
           </div>
         ) : view === 'list' ? (
           <div className="table-wrap">
             <table>
               <thead>
-                <tr><th>Cabin</th><th>Date</th><th>Time</th><th>Duration</th><th>Size</th><th>Status</th><th /></tr>
+                <tr><th>#</th><th>Cabin</th><th>Date</th><th>Time</th><th>Duration</th><th>Size</th><th>Status</th><th>Watched</th><th /></tr>
               </thead>
               <tbody>
-                {shown.map((x) => (
-                  <tr key={x.path} className={x.hidden ? 'is-hidden' : ''} onClick={() => setPlaying(x)}>
+                {shown.map((x, i) => (
+                  <tr key={x.path} className={(x.hidden ? 'is-hidden ' : '') + (x.watchedAt ? 'is-watched' : '')} onClick={() => setPlaying(x)}>
+                    <td className="num-cell row-no">{(page * PAGE + i + 1).toLocaleString()}</td>
                     <td><b>{label(x.cabin)}</b></td>
                     <td>{x.date}</td>
                     <td>
@@ -197,6 +215,7 @@ export default function Recordings() {
                     <td className="num-cell">{hms(x.durationSec)}</td>
                     <td className="num-cell">{mb(x.bytes)}</td>
                     <td><Status s={x.status} /></td>
+                    <td><Watched rec={x} onUndo={() => setWatched(x, false)} /></td>
                     <td>
                       <div className="row-actions" onClick={(e) => e.stopPropagation()}>
                         <button className="play-btn" aria-label="Watch" title="Watch" onClick={() => setPlaying(x)}>
@@ -232,7 +251,7 @@ export default function Recordings() {
         {data.total > PAGE && <Pager from={from} to={to} total={data.total} page={page} setPage={setPage} />}
       </section>
 
-      {playing && <Player rec={playing} onClose={() => setPlaying(null)} />}
+      {playing && <Player rec={playing} onWatched={() => setWatched(playing, true)} onClose={() => setPlaying(null)} />}
       {confirmDel && (
         <ConfirmDelete
           rec={confirmDel}
@@ -280,6 +299,16 @@ function Status({ s }) {
   return <span className="status warn">Incomplete</span>;
 }
 
+function Watched({ rec, onUndo }) {
+  if (!rec.watchedAt) return rec.status === 'recording' ? null : <span className="new-dot" title="Not watched yet"><span className="sr-only">Not watched</span></span>;
+  return (
+    <span className="watched" title={`Watched by ${rec.watchedBy} on ${new Date(rec.watchedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}`}>
+      <Icon name="check" size={13} /><span className="by">{rec.watchedBy}</span>
+      <button title="Mark as not watched" aria-label="Mark as not watched" onClick={(e) => { e.stopPropagation(); onUndo(); }}><Icon name="x" size={12} /></button>
+    </span>
+  );
+}
+
 function Tree({ recs, root = '', onPlay }) {
   const tree = useMemo(() => {
     const t = {};
@@ -303,6 +332,7 @@ function Tree({ recs, root = '', onPlay }) {
                             <Icon name="video" size={17} /><span>{f.file}</span>
                             <small className="muted">{mb(f.bytes)}{f.durationSec ? ' · ' + hms(f.durationSec) : ''}</small>
                             {f.status !== 'saved' && <Status s={f.status} />}
+                            {f.watchedAt && <small className="muted">✓ {f.watchedBy}</small>}
                           </button>
                         ))}
                       </div>
@@ -320,8 +350,20 @@ function Tree({ recs, root = '', onPlay }) {
   );
 }
 
-function Player({ rec, onClose }) {
+function Player({ rec, onWatched, onClose }) {
   const ref = useRef(null);
+  // Counts real playing time, so opening a recording by mistake does not mark it as watched
+  useEffect(() => {
+    if (rec.watchedAt || rec.status === 'recording') return;
+    const need = rec.durationSec ? Math.max(1, Math.min(WATCHED_AFTER, rec.durationSec - 1)) : WATCHED_AFTER;
+    let played = 0;
+    const t = setInterval(() => {
+      const v = ref.current;
+      if (!v || v.paused || v.seeking || v.readyState < 3) return;
+      if (++played >= need) { clearInterval(t); onWatched(); }
+    }, 1000);
+    return () => clearInterval(t);
+  }, [rec.path]);
   function fixDuration() {
     const v = ref.current;
     if (v && v.duration === Infinity) {
