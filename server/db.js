@@ -26,7 +26,9 @@ CREATE TABLE IF NOT EXISTS recordings (
   next_seq      INTEGER,
   status        TEXT NOT NULL CHECK (status IN ('open', 'closed', 'stray')),
   hidden        INTEGER NOT NULL DEFAULT 0,
-  backup_bytes  INTEGER
+  backup_bytes  INTEGER,
+  watched_by    TEXT,
+  watched_at    INTEGER
 );
 CREATE INDEX IF NOT EXISTS rec_cabin_date ON recordings (cabin, date_key);
 CREATE INDEX IF NOT EXISTS rec_date ON recordings (date_key);
@@ -36,16 +38,17 @@ CREATE INDEX IF NOT EXISTS rec_status ON recordings (status, last_chunk_at);
 const VERSION = '2';
 
 const COLS = ['rel_path', 'segment_id', 'session_id', 'cabin', 'date_key', 'started_at', 'last_chunk_at', 'closed_at',
-  'duration_sec', 'by_client', 'note', 'bytes', 'next_seq', 'status', 'hidden'];
+  'duration_sec', 'by_client', 'note', 'bytes', 'next_seq', 'status', 'hidden', 'watched_by', 'watched_at'];
 
 const toRec = (r) => r && {
   relPath: r.rel_path, id: r.segment_id, sessionId: r.session_id, cabin: r.cabin, dateKey: r.date_key,
   startedAt: r.started_at, lastChunkAt: r.last_chunk_at, closedAt: r.closed_at, durationSec: r.duration_sec,
   byClient: !!r.by_client, note: r.note, bytes: r.bytes, nextSeq: r.next_seq, status: r.status, hidden: !!r.hidden,
-  backupBytes: r.backup_bytes,
+  backupBytes: r.backup_bytes, watchedBy: r.watched_by, watchedAt: r.watched_at,
 };
 const toRow = (l) => [l.relPath, l.id ?? null, l.sessionId ?? null, l.cabin, l.dateKey, l.startedAt, l.lastChunkAt,
-  l.closedAt ?? null, l.durationSec ?? null, l.byClient ? 1 : 0, l.note || '', l.bytes || 0, l.nextSeq ?? null, l.status, l.hidden ? 1 : 0];
+  l.closedAt ?? null, l.durationSec ?? null, l.byClient ? 1 : 0, l.note || '', l.bytes || 0, l.nextSeq ?? null, l.status, l.hidden ? 1 : 0,
+  l.watchedBy ?? null, l.watchedAt ?? null];
 
 function moveAside(file, why, log) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -64,6 +67,10 @@ function connect(file) {
     ? d.prepare("SELECT value FROM meta WHERE key = 'version'").get()?.value : null;
   if (v && v !== VERSION) d.exec('DROP TABLE IF EXISTS recordings; DELETE FROM meta;');
   d.exec(SCHEMA);
+  // Columns added later: added in place, so an existing index is kept and not rebuilt
+  const have = new Set(d.prepare('PRAGMA table_info(recordings)').all().map((c) => c.name));
+  if (!have.has('watched_by')) d.exec('ALTER TABLE recordings ADD COLUMN watched_by TEXT');
+  if (!have.has('watched_at')) d.exec('ALTER TABLE recordings ADD COLUMN watched_at INTEGER');
   return d;
 }
 
@@ -96,6 +103,7 @@ function prepare() {
     piece: db.prepare('UPDATE recordings SET next_seq = next_seq + 1, bytes = bytes + ?, last_chunk_at = ? WHERE segment_id = ?'),
     finish: db.prepare('UPDATE recordings SET status = ?, closed_at = ?, duration_sec = ?, note = ?, by_client = ? WHERE segment_id = ?'),
     hidden: db.prepare('UPDATE recordings SET hidden = ? WHERE rel_path = ?'),
+    watched: db.prepare('UPDATE recordings SET watched_by = ?, watched_at = ? WHERE rel_path = ?'),
     remove: db.prepare('DELETE FROM recordings WHERE rel_path = ?'),
     open: db.prepare("SELECT * FROM recordings WHERE status = 'open'"),
     staleOpen: db.prepare("SELECT * FROM recordings WHERE status = 'open' AND last_chunk_at < ?"),
@@ -125,6 +133,7 @@ export const byRel = (rel) => toRec(q.byRel.get(rel));
 export const addPiece = (id, size, at) => q.piece.run(size, at, id);
 export const finish = (l) => q.finish.run(l.status, l.closedAt ?? null, l.durationSec ?? null, l.note || '', l.byClient ? 1 : 0, l.id);
 export const setHidden = (rel, hidden) => q.hidden.run(hidden ? 1 : 0, rel).changes > 0;
+export const setWatched = (rel, by, at) => q.watched.run(by, at, rel).changes > 0;
 export const remove = (rel) => q?.remove?.run(rel);
 export const openRecordings = () => q.open.all().map(toRec);
 export const staleOpen = (before) => q.staleOpen.all(before).map(toRec);
@@ -138,10 +147,12 @@ export const markClosed = (rel, at) => q.markClosed.run(at, rel);
 const LISTED = '(bytes > 0)';
 const DURATION = 'COALESCE(duration_sec, MAX(0, last_chunk_at / 1000 - unixepoch(started_at)))';
 
-function where({ cabin = '', dateKey = '', hidden = 'visible' }) {
+function where({ cabin = '', dateKey = '', hidden = 'visible', watched = '' }) {
   const c = [LISTED], p = [];
   if (hidden === 'visible') c.push('hidden = 0');
   if (hidden === 'only') c.push('hidden = 1');
+  if (watched === 'yes') c.push('watched_at IS NOT NULL');
+  if (watched === 'no') c.push('watched_at IS NULL');
   if (cabin) { c.push('cabin = ?'); p.push(cabin); }
   if (dateKey) { c.push('date_key = ?'); p.push(dateKey); }
   return { sql: 'WHERE ' + c.join(' AND '), p };
