@@ -8,6 +8,7 @@ import { api, get, post } from './lib/api.js';
 import { clog } from './lib/clientlog.js';
 import { askNotifications, canAskNotifications, startAlarm, stopAlarm } from './lib/alarm.js';
 import { createRelay, relaySupported } from './lib/screenRelay.js';
+import { createMeter, HEARD_DB, loudness, soundArrives, SYSTEM_AUDIO } from './lib/systemSound.js';
 
 // "class": enough to see and hear a video class, small files (default) · "smooth": fluid video
 const QUALITY = {
@@ -30,7 +31,7 @@ const pickMime = (list) => list.find((m) => window.MediaRecorder && MediaRecorde
 
 const screenOptions = (q) => ({
   video: { frameRate: q.fps, width: { ideal: 1280 }, height: { ideal: 720 }, displaySurface: 'monitor' },
-  audio: true, systemAudio: 'include', selfBrowserSurface: 'exclude', monitorTypeSurfaces: 'include',
+  audio: SYSTEM_AUDIO, systemAudio: 'include', selfBrowserSurface: 'exclude', monitorTypeSurfaces: 'include',
 });
 
 export default function Recorder() {
@@ -110,7 +111,7 @@ export default function Recorder() {
     const vs = c.display.getVideoTracks()[0]?.getSettings?.() || {};
     const systemAudio = c.display.getAudioTracks().length > 0;
     clog('info', `start: screen ok (${vs.displaySurface || '?'} ${vs.width}x${vs.height}, system audio: ${systemAudio}) · `
-      + `Chromebook: ${navigator.hardwareConcurrency || '?'} cores, ${navigator.deviceMemory || '?'} GB, screen ${screen.width}x${screen.height}`);
+      + `Chromebook: Chrome ${/Chrome\/(\d+)/.exec(navigator.userAgent)?.[1] || '?'}, ${navigator.hardwareConcurrency || '?'} cores, ${navigator.deviceMemory || '?'} GB, screen ${screen.width}x${screen.height}`);
     try {
       c.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     } catch (e) {
@@ -126,8 +127,10 @@ export default function Recorder() {
       const dest = c.dest = c.audioCtx.createMediaStreamDestination();
       const analyser = c.audioCtx.createAnalyser();
       analyser.fftSize = 256;
-      c.addSound = (tracks) => { const src = c.audioCtx.createMediaStreamSource(new MediaStream(tracks)); src.connect(dest); src.connect(analyser); };
-      if (systemAudio) c.addSound(c.display.getAudioTracks());
+      c.addSound = (tracks) => { const src = c.audioCtx.createMediaStreamSource(new MediaStream(tracks)); src.connect(dest); src.connect(analyser); return src; };
+      c.addSystemSound = (display) => { c.students = createMeter(c.audioCtx); c.addSound(display.getAudioTracks()).connect(c.students); };
+      c.students = null;
+      if (systemAudio) c.addSystemSound(c.display);
       if (c.mic) c.addSound(c.mic.getAudioTracks());
       // Record the relay, so Resume continues the same file (Chrome). Elsewhere: the screen itself.
       c.relay = null;
@@ -195,10 +198,12 @@ export default function Recorder() {
       recorderFailed(rec);
     };
     let seq = 0;
+    let checks = 0, heard = 0; // how often the students' sound was heard in this file (for the log)
     rec.ondataavailable = (e) => {
       const now = Date.now();
       if (c.lastPiece && now - c.lastPiece > 15_000) clog('warn', `slow Chromebook: ${Math.round((now - c.lastPiece) / 1000)} s between pieces (expected 5 s)`);
       c.lastPiece = now;
+      if (c.students && !c.screenLost) { checks++; if (loudness(c.students) > HEARD_DB) heard++; }
       if (e.data.size) c.uploader.push({ type: 'chunk', cabin, auth: token, segmentId, seq: seq++, blob: e.data });
       // the 30-minute cut is also checked here: a timer can run late on a busy Chromebook
       if (now - startedAt >= SEGMENT_MS && c.current?.rec === rec) rotate();
@@ -206,6 +211,7 @@ export default function Recorder() {
     const stopped = new Promise((res) => {
       rec.onstop = () => {
         const durationSec = (Date.now() - startedAt) / 1000;
+        clog('info', `file #${index} finished: students' sound heard in ${heard} of ${checks} checks`);
         c.uploader.push({
           type: 'finish', cabin, auth: token, segmentId, durationSec,
           onDone: (d) => d.path && setSaved((l) => [{ path: d.path, durationSec }, ...l]),
@@ -265,12 +271,18 @@ export default function Recorder() {
     );
   }
 
-  // The computer's sound can also end while the screen is still shared
+  // The computer's sound can end while the screen is still shared, or be shared but silent
   function watchSound(display) {
     const c = r.current;
-    display.getAudioTracks()[0]?.addEventListener('ended', () => {
-      // when the whole share ends, onScreenLost handles it: give its event a moment to arrive
-      setTimeout(() => { if (c.current && !c.stopping && !c.screenLost && c.display === display) studentsLost('system audio ended'); }, 1000);
+    const track = display.getAudioTracks()[0];
+    if (!track) return;
+    const inUse = () => c.current && !c.stopping && !c.screenLost && c.display === display;
+    // when the whole share ends, onScreenLost handles it: give its event a moment to arrive
+    track.addEventListener('ended', () => setTimeout(() => { if (inUse()) studentsLost('system audio ended'); }, 1000));
+    soundArrives(c.audioCtx, c.students).then(({ ok, toneDb }) => {
+      if (!inUse()) return;
+      clog('info', `system audio check: ${ok ? 'the sound arrives' : 'SILENT'} (test tone ${toneDb} dB, ${JSON.stringify(track.getSettings())})`);
+      if (!ok) studentsLost('system audio is shared but silent');
     });
   }
 
@@ -307,7 +319,7 @@ export default function Recorder() {
     c.display = display;
 
     const systemAudio = display.getAudioTracks().length > 0;
-    if (systemAudio) c.addSound(display.getAudioTracks());
+    if (systemAudio) c.addSystemSound(display);
     c.screenLost = false;
     clog('info', `resume: system audio: ${systemAudio}`);
 
