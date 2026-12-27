@@ -279,7 +279,7 @@ export async function setHidden(abs, hidden) {
   return true;
 }
 
-// by = the admin's name, or null for "not watched". The first admin who watched it is kept.
+// by = the admin's name, or null for "not watched". The first admin who marked it is kept.
 export async function setWatched(abs, by) {
   const rel = relOf(abs);
   const found = idx.byRel(rel);

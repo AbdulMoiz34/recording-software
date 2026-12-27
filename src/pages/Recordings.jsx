@@ -4,7 +4,6 @@ import { cabinLabel as label, cabinNumber, dmy, hms, mb } from '../lib/format.js
 import { get, post as apiPost } from '../lib/api.js';
 
 const PAGE = 50;
-const WATCHED_AFTER = 10; // seconds of playing before a recording counts as watched
 const EMPTY = { items: [], total: 0, hiddenCount: 0, facets: { cabins: [], dates: [] } };
 
 function parseHashFilter() {
@@ -112,7 +111,6 @@ export default function Recordings() {
     try {
       await apiPost('/api/recordings/watched', { path: x.path, watched });
       await load();
-      if (!watched) notify(`${x.file} marked as not watched`);
     } catch (e) {
       notify('Could not change it: ' + e.message);
     }
@@ -215,7 +213,7 @@ export default function Recordings() {
                     <td className="num-cell">{hms(x.durationSec)}</td>
                     <td className="num-cell">{mb(x.bytes)}</td>
                     <td><Status s={x.status} /></td>
-                    <td><Watched rec={x} onUndo={() => setWatched(x, false)} /></td>
+                    <td><WatchedButton rec={x} onToggle={() => setWatched(x, !x.watchedAt)} /></td>
                     <td>
                       <div className="row-actions" onClick={(e) => e.stopPropagation()}>
                         <button className="play-btn" aria-label="Watch" title="Watch" onClick={() => setPlaying(x)}>
@@ -251,7 +249,7 @@ export default function Recordings() {
         {data.total > PAGE && <Pager from={from} to={to} total={data.total} page={page} setPage={setPage} />}
       </section>
 
-      {playing && <Player rec={playing} onWatched={() => setWatched(playing, true)} onClose={() => setPlaying(null)} />}
+      {playing && <Player rec={playing} onClose={() => setPlaying(null)} />}
       {confirmDel && (
         <ConfirmDelete
           rec={confirmDel}
@@ -299,13 +297,16 @@ function Status({ s }) {
   return <span className="status warn">Incomplete</span>;
 }
 
-function Watched({ rec, onUndo }) {
-  if (!rec.watchedAt) return rec.status === 'recording' ? null : <span className="new-dot" title="Not watched yet"><span className="sr-only">Not watched</span></span>;
+function WatchedButton({ rec, onToggle }) {
+  if (rec.status === 'recording') return null; // can be marked once it is finished
+  const title = rec.watchedAt
+    ? `Watched by ${rec.watchedBy} on ${new Date(rec.watchedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}. Press to mark as not watched.`
+    : 'Mark as watched';
   return (
-    <span className="watched" title={`Watched by ${rec.watchedBy} on ${new Date(rec.watchedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}`}>
-      <Icon name="check" size={13} /><span className="by">{rec.watchedBy}</span>
-      <button title="Mark as not watched" aria-label="Mark as not watched" onClick={(e) => { e.stopPropagation(); onUndo(); }}><Icon name="x" size={12} /></button>
-    </span>
+    <button className={'btn ghost sm watched-btn' + (rec.watchedAt ? ' on' : '')} title={title} aria-label={title}
+      onClick={(e) => { e.stopPropagation(); onToggle(); }}>
+      {rec.watchedAt ? <><Icon name="check" size={13} /><span>{rec.watchedBy}</span></> : 'Mark as watched'}
+    </button>
   );
 }
 
@@ -350,20 +351,8 @@ function Tree({ recs, root = '', onPlay }) {
   );
 }
 
-function Player({ rec, onWatched, onClose }) {
+function Player({ rec, onClose }) {
   const ref = useRef(null);
-  // Counts real playing time, so opening a recording by mistake does not mark it as watched
-  useEffect(() => {
-    if (rec.watchedAt || rec.status === 'recording') return;
-    const need = rec.durationSec ? Math.max(1, Math.min(WATCHED_AFTER, rec.durationSec - 1)) : WATCHED_AFTER;
-    let played = 0;
-    const t = setInterval(() => {
-      const v = ref.current;
-      if (!v || v.paused || v.seeking || v.readyState < 3) return;
-      if (++played >= need) { clearInterval(t); onWatched(); }
-    }, 1000);
-    return () => clearInterval(t);
-  }, [rec.path]);
   function fixDuration() {
     const v = ref.current;
     if (v && v.duration === Infinity) {
