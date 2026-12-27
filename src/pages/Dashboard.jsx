@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import Icon from '../components/Icon.jsx';
 import { BYTES_PER_HOUR, cabinLabel as label, dmy, hm, hms, mb, todayKey } from '../lib/format.js';
 import { get } from '../lib/api.js';
 import { Alert } from '../components/index.js';
+import { useRefresh } from '../hooks/useRefresh.js';
 
 export default function Admin() {
   const [storage, setStorage] = useState(null);
@@ -10,17 +11,14 @@ export default function Admin() {
   const [live, setLive] = useState([]);
   const [plan, setPlan] = useState({ cabins: 10, hours: 6 });
   const [offline, setOffline] = useState(false);
-  const asked = useRef(0);
 
   async function load() {
-    const mine = ++asked.current;
     try {
       const [s, l, d] = await Promise.all([
         get('/api/recordings/storage'),
         get('/api/recordings/live'),
         get('/api/recordings/day'),
       ]);
-      if (mine !== asked.current) return;
       setStorage(s);
       setLive(l);
       setDay(d);
@@ -35,13 +33,12 @@ export default function Admin() {
     }
   }
 
-  useEffect(() => { load(); }, []);
-  useEffect(() => { const t = setInterval(load, 3000); return () => clearInterval(t); }, []);
+  useRefresh(load, 3000);
 
   const bph = storage?.bytesPerHour || BYTES_PER_HOUR.class;
   const perDay = plan.cabins * plan.hours * bph;
   const days = storage?.capacity ? (storage.freeOnDisk) / perDay : null;
-  const usedPct = storage?.capacity ? (storage.used / storage.capacity) * 100 : 0;
+  const used = storage?.capacity ? storage.capacity - storage.freeOnDisk : null; // everything on the drive, the trash too
   const recordingNow = new Set(live.map((l) => l.cabin));
 
   return (
@@ -69,7 +66,7 @@ export default function Admin() {
       )}
       {storage?.capacity && storage.freeOnDisk / storage.capacity < 0.1 && (
         <Alert icon="drive">
-          The recordings drive is almost full ({mb(storage.freeOnDisk)} left). Delete old recordings, or plug in a bigger drive (Settings → Storage).
+          The recordings drive is almost full ({mb(storage.freeOnDisk)} left). Use a bigger drive (Settings → Storage), or delete old recordings and then empty the <code>trash</code> folder on the drive in File Explorer: deleted recordings stay there for 30 days and take the same space.
         </Alert>
       )}
 
@@ -83,7 +80,7 @@ export default function Admin() {
             {live.map((l) => (
               <div key={l.cabin} className={'live-now-cabin' + (l.secondsSinceLastChunk > 12 ? ' warn' : '')}>
                 <b>{label(l.cabin)}</b>
-                <span className="live-now-elapsed">{hms(l.secondsSinceLastChunk)}</span>
+                <span className="live-now-elapsed">{hms(l.elapsedSec)}</span>
                 {l.secondsSinceLastChunk > 12
                   ? <small className="warn-text">no data for {l.secondsSinceLastChunk}s</small>
                   : <small>recording</small>}
@@ -95,7 +92,7 @@ export default function Admin() {
 
       <div className="kpis">
         <Kpi icon="video" tone="emerald" label="Recordings saved" value={storage?.count?.toLocaleString() ?? '—'} />
-        <Kpi icon="clock" tone="sky" label="Hours recorded" value={storage ? storage.recordedHours.toFixed(1) : '—'} />
+        <Kpi icon="clock" tone="sky" label="Hours recorded" value={storage ? storage.recordedHours.toLocaleString('en-US', { maximumFractionDigits: 1 }) : '—'} />
         <Kpi icon="users" tone="violet" label="Cabins" value={storage?.cabins ?? '—'} />
         <Kpi icon="drive" tone="rose" label="Drive days remaining" value={days == null ? '—' : `≈ ${Math.max(0, Math.round(days)).toLocaleString()}`} />
       </div>
@@ -144,7 +141,7 @@ export default function Admin() {
           <span className="muted small">{storage?.bytesPerHour ? 'based on real recordings' : 'estimate'}</span>
         </div>
         <div className="storage-body">
-          <Ring pct={usedPct} label={mb(storage?.used)} sub={`of ${mb(storage?.capacity)}`} />
+          <Ring pct={used ? (used / storage.capacity) * 100 : 0} label={mb(used)} sub={`of ${mb(storage?.capacity)}`} />
           <div className="planner">
             <div className="two tight">
               <label className="num">Cabins<input type="number" min="1" value={plan.cabins} onChange={(e) => setPlan({ ...plan, cabins: Math.max(1, +e.target.value || 1) })} /></label>

@@ -294,18 +294,29 @@ export async function setWatched(abs, by) {
   });
 }
 
+// Length in seconds, if the recorder itself closed the file (otherwise it is only an estimate: null)
+export function lengthOf(relPath) {
+  const l = available ? idx.byRel(relPath) : null;
+  return l?.status === 'closed' && l.byClient ? l.durationSec : null;
+}
+
 export const liveRecordings = () => (available ? idx.openRecordings().filter(isLive) : []);
 export const staleRecordings = (before) => (available ? idx.staleOpen(before) : []);
 
 export function listRecordings(filter = {}, limit = 50, offset = 0) {
-  if (!available) return { items: [], total: 0, hiddenCount: 0, facets: { cabins: [], dates: [] }, driveMissing: true };
+  if (!available) return { items: [], total: 0, hiddenCount: 0, facets: { cabins: [], dates: [] }, root: P.root, driveMissing: true };
   const { items, total, hiddenCount } = idx.list(filter, limit, offset);
-  return { items: items.map(toApi), total, hiddenCount, facets: idx.facets(filter.cabin), indexing };
+  return { items: items.map(toApi), total, hiddenCount, facets: idx.facets(filter.cabin), root: P.root, indexing };
 }
 export function daySummary(dateKey) {
   if (!available) return [];
   const live = new Set(liveRecordings().map((l) => l.cabin));
   return idx.day(dateKey).map((r) => ({ ...r, live: live.has(r.cabin) }));
+}
+// Every cabin, also those that did not record today
+export function cabinSummary() {
+  const today = new Map(idx.day(todayKey()).map((r) => [r.cabin, r.seconds]));
+  return idx.cabins().map((r) => ({ cabin: r.cabin, files: r.files, lastAt: new Date(r.last).toISOString(), todaySec: today.get(r.cabin) ?? 0 }));
 }
 export const todayKey = () => localKey(new Date());
 function toApi(l) {

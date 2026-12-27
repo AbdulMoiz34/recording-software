@@ -10,6 +10,7 @@ import forge from 'node-forge';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lqa-unit-'));
 process.env.LQA_DATA = path.join(TMP, 'data');
 const { ensureCerts } = await import('../server/certs.js');
+const { addLength } = await import('../server/media.js');
 
 let pass = 0, fail = 0;
 const ok = (cond, label) => { if (cond) { pass++; console.log('  ok   ' + label); } else { fail++; console.log('  FAIL ' + label); } };
@@ -74,6 +75,13 @@ try {
   const copy = JSON.parse(fs.readFileSync(path.join(STORE, 'system_logs', 'config_backup', 'settings.json'), 'utf8'));
   ok(copy.configured === true && !('secret' in copy), 'settings copied without the session secret');
   ok(fs.existsSync(path.join(copied, 'ca.crt')) && !fs.existsSync(path.join(copied, 'ca.key')) && !fs.existsSync(path.join(copied, 'server.key')), 'no private key on the drive');
+
+  console.log('Length of a recording, added while sending');
+  const header = Buffer.concat([Buffer.from('1549a966992ad7b1830f42404d8086', 'hex'), Buffer.from('Chrome'), Buffer.from('574186', 'hex'), Buffer.from('Chrome'), Buffer.alloc(40, 7)]);
+  const sent = addLength(header, 1800);
+  const at = header.indexOf(Buffer.from('574186', 'hex'));
+  ok(sent.length === header.length && sent.readFloatBE(at + 3) === 1800e3 && sent.subarray(at + 9).equals(header.subarray(at + 9)) && sent.subarray(0, at).equals(header.subarray(0, at)), 'only the 9 bytes for the length change');
+  ok(header.indexOf(Buffer.from('574186', 'hex')) === at && addLength(Buffer.alloc(100, 7), 1800).equals(Buffer.alloc(100, 7)), 'original untouched; an unknown header is sent as it is');
 
   console.log('Sign-in limits and logs');
   for (let i = 0; i < 19; i++) S.failed('teacher-all:T', 20);

@@ -174,6 +174,11 @@ export function facets(cabin = '') {
   return { cabins, dates };
 }
 
+// Every cabin that has recordings: how many are visible, and when it last recorded
+export function cabins() {
+  return db.prepare(`SELECT cabin, SUM(hidden = 0) files, MAX(last_chunk_at) last FROM recordings WHERE ${LISTED} GROUP BY cabin ORDER BY cabin`).all();
+}
+
 export function day(dateKey) {
   return db.prepare(`SELECT cabin, COUNT(*) files, COALESCE(SUM(${DURATION}), 0) seconds, COALESCE(SUM(bytes), 0) bytes, MAX(last_chunk_at) last
     FROM recordings WHERE ${LISTED} AND date_key = ? GROUP BY cabin ORDER BY cabin`).all(dateKey);
