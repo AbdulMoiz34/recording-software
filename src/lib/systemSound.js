@@ -23,6 +23,7 @@ export function loudness(meter) {
   return toDb(Math.sqrt(buf.reduce((sum, x) => sum + x * x, 0) / buf.length));
 }
 export const HEARD_DB = -60;
+export const TALKING_DB = -45; // the teacher's microphone while somebody talks
 
 // Does the shared sound really arrive? Plays a very quiet tone on the computer and looks for it in the
 // shared sound (any other sound there is just as good). Resolves within 5 s.

@@ -8,7 +8,7 @@ import { api, get, post } from './lib/api.js';
 import { clog } from './lib/clientlog.js';
 import { askNotifications, canAskNotifications, startAlarm, stopAlarm } from './lib/alarm.js';
 import { createRelay, relaySupported } from './lib/screenRelay.js';
-import { createMeter, HEARD_DB, loudness, soundArrives, SYSTEM_AUDIO } from './lib/systemSound.js';
+import { createMeter, HEARD_DB, loudness, soundArrives, SYSTEM_AUDIO, TALKING_DB } from './lib/systemSound.js';
 
 // "class": enough to see and hear a video class, small files (default) · "smooth": fluid video
 const QUALITY = {
@@ -17,6 +17,7 @@ const QUALITY = {
 };
 const SEGMENT_MS = 30 * 60_000; // split into a new file every 30 minutes
 const PAUSED_TEXT = 'Screen sharing paused - voice still recording';
+const QUIET_CHECKS = 24; // 2 minutes (one check per 5 s piece) without a sound from the student
 const DEVICE_KEY = 'tl-cabin';
 const insecureMsg = 'This page needs the secure address (https://…:4443) to record your screen. Ask your administrator for the correct link.';
 
@@ -47,7 +48,7 @@ export default function Recorder() {
   const [net, setNet] = useState({ queued: 0, pendingBytes: 0, online: true, uploaded: 0 });
   const [saved, setSaved] = useState([]);
   const [screenLost, setScreenLost] = useState(false);
-  const [noStudents, setNoStudents] = useState(false); // the computer's sound (students' voices) is not shared
+  const [noStudents, setNoStudents] = useState(false); // 'off': the computer's sound is not shared · 'quiet': shared, but no student is heard
   const [previewPaused, setPreviewPaused] = useState(false);
   const [askAlerts, setAskAlerts] = useState(canAskNotifications);
 
@@ -78,6 +79,11 @@ export default function Recorder() {
     addEventListener('beforeunload', warnLeave);
     return () => { clearInterval(t); removeEventListener('beforeunload', warnLeave); };
   }, [state]);
+
+  function logSoundDevices() {
+    navigator.mediaDevices.enumerateDevices().then((list) => clog('info', 'sound devices: '
+      + list.filter((d) => d.kind !== 'videoinput').map((d) => (d.kind === 'audiooutput' ? 'speaker "' : 'mic "') + d.label + '"').join(', '))).catch(() => {});
+  }
 
   function cleanup() {
     const c = r.current;
@@ -118,7 +124,7 @@ export default function Recorder() {
       clog('info', 'start: microphone refused: ' + (e?.name || ''));
     }
     if (!systemAudio && !c.mic) setWarn('No audio is being recorded. Please allow the microphone and turn on "Also share system audio" in Chrome\'s sharing window.');
-    else if (!systemAudio) setNoStudents(true);
+    else if (!systemAudio) setNoStudents('off');
     else if (!c.mic) setWarn('Your microphone is not available. Your voice is only captured through the computer\'s system audio.');
 
     try {
@@ -131,7 +137,8 @@ export default function Recorder() {
       c.addSystemSound = (display) => { c.students = createMeter(c.audioCtx); c.addSound(display.getAudioTracks()).connect(c.students); };
       c.students = null;
       if (systemAudio) c.addSystemSound(c.display);
-      if (c.mic) c.addSound(c.mic.getAudioTracks());
+      c.teacher = c.mic ? createMeter(c.audioCtx) : null;
+      if (c.mic) c.addSound(c.mic.getAudioTracks()).connect(c.teacher);
       // Record the relay, so Resume continues the same file (Chrome). Elsewhere: the screen itself.
       c.relay = null;
       if (relaySupported()) {
@@ -161,6 +168,7 @@ export default function Recorder() {
       c.segIndex = 0;
       c.failures = [];
       c.lastPiece = 0;
+      c.quiet = { checks: 0, talking: 0 };
       c.screenLost = false;
       c.hadStudents = systemAudio;
       c.mime = pickMime(VIDEO_MIMES);
@@ -170,6 +178,7 @@ export default function Recorder() {
       watchSound(c.display);
       setState('recording');
       clog('info', `start: recording ${device.cabin} (${c.mime || 'browser default'})`);
+      logSoundDevices();
     } catch (e) {
       clog('error', 'start failed: ' + (e?.stack || e));
       cleanup();
@@ -203,7 +212,7 @@ export default function Recorder() {
       const now = Date.now();
       if (c.lastPiece && now - c.lastPiece > 15_000) clog('warn', `slow Chromebook: ${Math.round((now - c.lastPiece) / 1000)} s between pieces (expected 5 s)`);
       c.lastPiece = now;
-      if (c.students && !c.screenLost) { checks++; if (loudness(c.students) > HEARD_DB) heard++; }
+      if (c.students && !c.screenLost) { checks++; if (studentHeard()) heard++; }
       if (e.data.size) c.uploader.push({ type: 'chunk', cabin, auth: token, segmentId, seq: seq++, blob: e.data });
       // the 30-minute cut is also checked here: a timer can run late on a busy Chromebook
       if (now - startedAt >= SEGMENT_MS && c.current?.rec === rec) rotate();
@@ -286,9 +295,29 @@ export default function Recorder() {
     });
   }
 
+  // Checked with every piece. The teacher talks, but nothing at all comes from the student: maybe Teams plays the call
+  // on a speaker that ChromeOS leaves out of the shared sound. The teacher still hears the student, the recording does not.
+  function studentHeard() {
+    const c = r.current;
+    if (loudness(c.students) > HEARD_DB) {
+      if (c.quiet.told) { clog('info', 'the student is heard again'); stopAlarm(); setNoStudents(false); }
+      c.quiet = { checks: 0, talking: 0 };
+      return true;
+    }
+    c.quiet.checks++;
+    if (c.teacher && loudness(c.teacher) > TALKING_DB) c.quiet.talking++;
+    if (c.quiet.checks >= QUIET_CHECKS && c.quiet.talking >= 5 && !c.quiet.told) {
+      c.quiet.told = true;
+      clog('warn', 'the teacher talks, but no sound from the student for 2 minutes');
+      setNoStudents('quiet');
+      startAlarm('Student not heard', `${device.label}: No student has been heard in the recording for 2 minutes. If your student is talking, go to LQA Recorder and press "Share again with audio".`, { once: true });
+    }
+    return false;
+  }
+
   function studentsLost(why) {
     clog('warn', `students' voices are not recorded: ${why}`);
-    setNoStudents(true);
+    setNoStudents('off');
     startAlarm(
       'Students not recorded',
       `${device.label}: The students' voices are not being recorded. Press "Share again with audio" and turn on "Also share system audio".`
@@ -322,6 +351,7 @@ export default function Recorder() {
     if (systemAudio) c.addSystemSound(display);
     c.screenLost = false;
     clog('info', `resume: system audio: ${systemAudio}`);
+    logSoundDevices();
 
     if (c.relay) {
       // Chrome: the new screen goes into the same recording, the same file
@@ -341,7 +371,8 @@ export default function Recorder() {
     }
 
     setScreenLost(false);
-    setNoStudents(!systemAudio);
+    setNoStudents(systemAudio ? false : 'off');
+    c.quiet = { checks: 0, talking: 0 };
     // No alarm where the computer's sound was never available (it was not shared at Start either)
     if (!systemAudio && c.hadStudents) studentsLost('"Also share system audio" was off at Resume');
     if (systemAudio) c.hadStudents = true;
@@ -412,12 +443,14 @@ export default function Recorder() {
       {!net.authLost && !net.online && net.lastError && net.queued > 0 && <Alert kind="warn" icon="wifiOff">Wi-Fi is not reachable right now ({net.lastError}). {net.queued} piece(s) are safely saved on this device and will upload automatically when the connection comes back.</Alert>}
       {screenLost && (
         <Alert icon="monitor" action={<button className="btn primary" onClick={resume}>Resume screen recording</button>}>
-          <b>Your screen is no longer being recorded.</b> This usually happens when a Google Meet or Teams call ends. Your voice is still being recorded — press Resume to bring the screen back, and turn on <b>Also share system audio</b> so the students are recorded too.
+          <b>Your screen is no longer being recorded.</b> This usually happens when a Google Meet or Teams call ends. Your voice is still being recorded — press Resume to bring the screen back, and turn on <b>Also share system audio</b> so the students are recorded too. If you left the call, join it again first.
         </Alert>
       )}
       {noStudents && !screenLost && (
         <Alert icon="mic" action={<button className="btn primary" onClick={resume}>Share again with audio</button>}>
-          <b>The students&apos; voices are not being recorded.</b> Press the button, choose <b>Entire screen</b> and turn on <b>Also share system audio</b> before you press Share.
+          {noStudents === 'quiet'
+            ? <><b>No student has been heard in the recording for 2 minutes.</b> If your student is talking, press the button and share again with <b>Also share system audio</b> turned on. If this comes back, open Settings → Devices in Teams and choose the <b>Default</b> speaker and microphone.</>
+            : <><b>The students&apos; voices are not being recorded.</b> Press the button, choose <b>Entire screen</b> and turn on <b>Also share system audio</b> before you press Share.</>}
         </Alert>
       )}
       {restored > 0 && !busy && (net.queued > 0

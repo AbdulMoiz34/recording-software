@@ -1,6 +1,7 @@
 let ctx = null, note = null, title = null;
 
-export function startAlarm(heading, text) {
+// once: a single short reminder instead of an alarm that goes on
+export function startAlarm(heading, text, { once = false } = {}) {
   stopAlarm();
   title = document.title;
   document.title = '⚠ ' + heading;
@@ -9,11 +10,11 @@ export function startAlarm(heading, text) {
     ctx.resume().catch(() => {});
     const t0 = ctx.currentTime + 0.05;
     // beep every 4 s for the first 2 minutes, then every 30 s, for up to an hour (until Resume or Stop)
-    for (let i = 0, t = 0; t < 3600; t += i++ < 30 ? 4 : 30) { beep(t0 + t, 880); beep(t0 + t + 0.3, 660); }
+    for (let i = 0, t = 0; t < (once ? 1 : 3600); t += i++ < 30 ? 4 : 30) { beep(t0 + t, 880); beep(t0 + t + 0.3, 660); }
   } catch { /* no audio device */ }
   try {
     if (Notification.permission === 'granted') {
-      note = new Notification(heading, { body: text, requireInteraction: true, tag: 'lqa-alarm' });
+      note = new Notification(heading, { body: text, requireInteraction: !once, tag: 'lqa-alarm' });
       note.onclick = () => { window.focus(); note?.close(); };
     }
   } catch { /* notifications not supported */ }
