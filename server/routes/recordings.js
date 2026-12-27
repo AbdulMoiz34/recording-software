@@ -1,10 +1,7 @@
 import { Router } from 'express';
-import express from 'express';
 import * as S from '../settings.js';
 import * as st from '../store.js';
 import { needAdmin, needStorage, err } from '../middleware/auth.js';
-
-const DRIVE_MISSING = 'The recordings drive is not connected to the admin laptop. Your recording is kept on this device.';
 
 const router = Router();
 export default router;
@@ -17,6 +14,7 @@ const liveView = (l) => ({
   file: l.relPath.split('/').pop(),
   bytes: l.bytes,
   startedAt: l.startedAt,
+  elapsedSec: Math.round((Date.now() - Date.parse(l.startedAt)) / 1000),
   secondsSinceLastChunk: Math.round((Date.now() - l.lastChunkAt) / 1000),
 });
 
@@ -55,6 +53,10 @@ router.get('/day', needAdmin, (req, res) => {
   res.json({ date: dateKey, cabins: st.daySummary(dateKey) });
 });
 
+router.get('/cabins', needAdmin, needStorage, (_req, res) => {
+  res.json(st.cabinSummary());
+});
+
 router.post('/rescan', needAdmin, needStorage, async (req, res) => {
   const r = await st.syncIndex(`requested by ${req.admin.username}`);
   res.json({ ok: true, ...r });
@@ -86,8 +88,3 @@ router.post('/delete', needAdmin, needStorage, async (req, res) => {
   await st.moveToTrash(abs, `DELETE (by ${req.admin.username})`);
   res.json({ ok: true });
 });
-
-// Serve recording files for playback
-router.use('/media', needAdmin, (req, res, next) => express.static(st.P.rec, {
-  setHeaders: (r, p) => { if (/\.webm(\.part)?$/.test(p)) r.setHeader('Content-Type', 'video/webm'); },
-})(req, res, next));

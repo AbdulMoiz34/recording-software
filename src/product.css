@@ -133,7 +133,7 @@ code.fp { display: block; margin: 6px 0; word-break: break-all; font-size: 12px;
 .live-now-cabin small { color: var(--muted, #64748b); font-size: 12px; }
 /* today by cabin */
 .cabins { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-.cabin { display: grid; gap: 2px; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line, #e2e8f0); background: var(--card, #fff); cursor: pointer; font: inherit; color: inherit; }
+.cabin { display: grid; align-content: start; gap: 2px; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line, #e2e8f0); background: var(--card, #fff); cursor: pointer; font: inherit; color: inherit; }
 .cabin:hover { border-color: var(--emerald-300, #6ee7b7); }
 .cabin.sel { outline: 2px solid var(--emerald-500, #10b981); }
 .cabin .big { font-size: 20px; font-weight: 700; }
@@ -157,5 +157,9 @@ code.fp { display: block; margin: 6px 0; word-break: break-all; font-size: 12px;
 .row-no { color: var(--muted, #7b8a94); width: 1%; }
 tr.is-watched td b { font-weight: 500; opacity: .7; }
 .watched-btn { white-space: nowrap; }
-.watched-btn.on { border-color: transparent; background: var(--ok-soft); color: var(--ok); }
-.watched-btn span { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
+.watched-btn.on { padding-block: 3px; border-color: transparent; background: var(--ok-soft); color: var(--ok); }
+.watched-btn span { max-width: 130px; overflow: hidden; text-overflow: ellipsis; text-align: left; line-height: 1.25; }
+.watched-btn small { display: block; font-size: 11px; font-weight: 500; opacity: .85; }
+.table-wrap + .pager { margin-top: 22px; }
+.table-wrap.waiting { opacity: .5; transition: opacity .15s .25s; }
+.card.storage { margin-top: 18px; }

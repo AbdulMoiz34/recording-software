@@ -11,6 +11,7 @@ import * as st from './store.js';
 import * as jobs from './jobs.js';
 import { isPrivateNetwork } from './middleware/network.js';
 import { err } from './middleware/auth.js';
+import { media } from './media.js';
 import adminRoutes from './routes/admin.js';
 import cabinRoutes from './routes/cabins.js';
 import segmentRoutes from './routes/segments.js';
@@ -125,11 +126,7 @@ app.post('/api/setup', async (req, res) => {
 });
 
 // Media file serving (recordings playback)
-app.use('/media', (req, res, next) => {
-  express.static(st.P.rec, {
-    setHeaders: (r, p) => { if (/\.webm(\.part)?$/.test(p)) r.setHeader('Content-Type', 'video/webm'); },
-  })(req, res, next);
-});
+app.use('/media', media);
 
 // Docs: public guides are available to all devices; admin docs require private network
 app.use('/docs', (req, res, next) => {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import Icon from './Icon.jsx';
 
 export function Sidebar({ children, footer }) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => window.innerWidth <= 1100); // small screens start with the narrow menu
 
   useEffect(() => {
     document.querySelector('.shell')?.classList.toggle('sidebar-collapsed', collapsed);

@@ -44,6 +44,7 @@ Bump `version` in `package.json` before packaging a new release. Installing a ne
 | `server/settings.js` | `data/settings.json`, password and academy-code hashing (scrypt), signed session cookies, brute-force lock |
 | `server/store.js` | recordings folder (cabin / day / time), one file per 30 minutes, hide / trash, index sync with the drive |
 | `server/db.js` | recordings index `system_logs/index.db` (SQLite): rebuilt from the files if lost or damaged |
+| `server/media.js` | the videos for the player: adds their length while sending, so they start at once over Wi-Fi |
 | `server/jobs.js` | backup copy to a second drive, automatic clean-up, closing interrupted files, settings copy to the drive |
 | `server/certs.js` | local certificate authority + server certificate for the LAN IP (Chrome needs HTTPS for screen capture) |
 | `server/reset-admin.js` | recovery tool used by `RESET-ADMIN.bat` |

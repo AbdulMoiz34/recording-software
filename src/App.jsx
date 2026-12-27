@@ -71,12 +71,12 @@ function AdminApp({ status, server }) {
     if (!admin) return;
     lastUse.current = Date.now();
     const used = () => { lastUse.current = Date.now(); };
-    const events = ['pointerdown', 'keydown', 'wheel', 'pointermove'];
-    events.forEach((ev) => addEventListener(ev, used, { passive: true }));
+    const events = ['pointerdown', 'keydown', 'wheel', 'pointermove', 'timeupdate']; // timeupdate: a recording is playing
+    events.forEach((ev) => addEventListener(ev, used, { passive: true, capture: true }));
     const t = setInterval(() => {
       if (Date.now() - lastUse.current > IDLE_MS) signOut('Signed out after 30 minutes without use.');
     }, 20_000);
-    return () => { clearInterval(t); events.forEach((ev) => removeEventListener(ev, used)); };
+    return () => { clearInterval(t); events.forEach((ev) => removeEventListener(ev, used, true)); };
   }, [admin]);
 
   async function signOut(msg = '') {
