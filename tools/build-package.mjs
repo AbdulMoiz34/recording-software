@@ -4,9 +4,10 @@
 // node.exe is the official one from nodejs.org (checked against its SHA-256), not the builder's.
 //   LQA_NODE_VERSION=v24.12.0   pin an exact Node.js version (default: latest 24.x LTS)
 //   LQA_NODE_EXE=C:\path\node.exe  use this Windows node.exe instead of downloading (offline)
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -32,7 +33,7 @@ say('Web app (vite build)');
 run('npx vite build');
 
 say('Program files');
-for (const f of ['server/index.js', 'server/check-node.js', 'server/db.js', 'server/settings.js', 'server/store.js', 'server/jobs.js', 'server/certs.js', 'server/reset-admin.js']) copy(f, 'app/' + f);
+copy('server', 'app/server');
 copy('dist', 'app/dist');
 copy('docs', 'app/docs');
 copy('package.json', 'app/package.json');
@@ -41,6 +42,16 @@ copy('package-lock.json', 'app/package-lock.json');
 say('Production libraries only (npm ci --omit=dev)');
 run('npm ci --omit=dev --no-audit --no-fund --ignore-scripts', path.join(OUT, 'app'));
 fs.rmSync(path.join(OUT, 'app', 'package-lock.json'));
+
+// INSTALL.bat replaces the running version: a package that cannot start must never leave this computer
+say('Check: the packaged server starts');
+if (tooOld(process.version)) throw new Error(`This computer has Node.js ${process.version}: 22.13 or newer is needed to build and check the package.`);
+const checkData = fs.mkdtempSync(path.join(os.tmpdir(), 'lqa-package-'));
+try {
+  execFileSync(process.execPath, ['server/index.js', '--check'], { cwd: path.join(OUT, 'app'), stdio: 'inherit', env: { ...process.env, LQA_DATA: checkData } });
+} finally {
+  fs.rmSync(checkData, { recursive: true, force: true });
+}
 
 say('Node.js for Windows (official build)');
 fs.mkdirSync(path.join(OUT, 'node'));
