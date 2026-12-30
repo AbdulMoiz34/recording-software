@@ -9,6 +9,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import * as S from './settings.js';
 import * as idx from './db.js';
+import * as numbers from './numbers.js';
 
 const toPosix = (p) => p.split(path.sep).join('/');
 const safe = (v) => String(v || '').trim().replace(/[^A-Za-z0-9_\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'Unknown';
@@ -149,8 +150,13 @@ export function useStorage(root) {
   available = true;
   if (driveProblem) log(`RECORDINGS DRIVE connected (${P.root})`);
   driveProblem = '';
+  try { numbers.open(path.join(P.logs, 'numbers.csv')); } catch (e) { log(`NUMBERS cannot be read: ${e.message}`); }
   reconcileOpen();
-  if (fresh) buildIndex();
+  if (fresh) buildIndex(); else giveNumbers();
+}
+
+function giveNumbers(rels) {
+  try { numbers.give(rels || idx.listedPaths()); } catch (e) { log(`NUMBERS cannot be saved: ${e.message}`); }
 }
 
 export function setStorage(dir) {
@@ -250,6 +256,7 @@ export function addChunk(id, seq, buf) {
       await fsp.truncate(file, l.bytes).catch(() => {});
       throw e;
     }
+    if (!indexing && numbers.numberOf(l.relPath) == null) giveNumbers([l.relPath]);
     await writeMeta(idx.bySegment(id)).catch((e) => log(`sidecar ${l.relPath}: ${e.message}`));
     return { bytes: l.bytes + buf.length };
   });
@@ -323,6 +330,7 @@ function toApi(l) {
   const onDisk = l.status === 'closed' ? l.relPath : l.relPath + '.part';
   const file = l.relPath.split('/').pop();
   return {
+    number: numbers.numberOf(l.relPath),
     path: 'recordings/' + onDisk,
     url: '/media/' + onDisk.split('/').map(encodeURIComponent).join('/'),
     cabin: l.cabin, date: flipDate(l.dateKey), dateKey: l.dateKey,
@@ -397,6 +405,7 @@ async function doSync(why) {
     }
     idx.setMeta('lastSync', Date.now());
   });
+  giveNumbers();
   log(`INDEX sync (${why}): ${disk.size} file(s) on the drive · ${added} added · ${removed} removed · ${fixed} size(s) fixed · ${Date.now() - started} ms`);
   return { files: disk.size, added, removed, fixed };
 }

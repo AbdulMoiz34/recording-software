@@ -167,6 +167,9 @@ export function list(filter = {}, limit = 50, offset = 0) {
   return { items, total, hiddenCount };
 }
 
+// Every listed recording, the oldest first
+export const listedPaths = () => db.prepare(`SELECT rel_path FROM recordings WHERE ${LISTED} ORDER BY started_at, rel_path`).all().map((r) => r.rel_path);
+
 export function facets(cabin = '') {
   const w = where({ cabin, hidden: 'all' });
   const cabins = db.prepare(`SELECT DISTINCT cabin v FROM recordings WHERE ${LISTED} ORDER BY v`).all().map((r) => r.v);

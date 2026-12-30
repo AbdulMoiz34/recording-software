@@ -83,6 +83,22 @@ try {
   ok(sent.length === header.length && sent.readFloatBE(at + 3) === 1800e3 && sent.subarray(at + 9).equals(header.subarray(at + 9)) && sent.subarray(0, at).equals(header.subarray(0, at)), 'only the 9 bytes for the length change');
   ok(header.indexOf(Buffer.from('574186', 'hex')) === at && addLength(Buffer.alloc(100, 7), 1800).equals(Buffer.alloc(100, 7)), 'original untouched; an unknown header is sent as it is');
 
+  console.log('Recording numbers');
+  const N = await import('../server/numbers.js');
+  const list = path.join(TMP, 'numbers.csv'), rec = (cabin, n) => `Cabin_${cabin}/30-12-2026/0${n}-00-00.webm`;
+  N.open(list);
+  N.give([rec(18, 1), rec(18, 2), rec(3, 1)]);
+  N.give([rec(18, 1), rec(18, 3)]);
+  ok(N.numberOf(rec(18, 1)) === 1 && N.numberOf(rec(18, 3)) === 3 && N.numberOf(rec(3, 1)) === 1, 'each cabin counts 1, 2, 3; a number already given stays');
+  fs.appendFileSync(list, '\n4,Cabin_18/30-12-2026/04-0'); // power cut in the middle of a line
+  N.open(list);
+  N.give([rec(18, 4)]);
+  N.open(list);
+  ok(N.numberOf(rec(18, 2)) === 2 && N.numberOf(rec(18, 4)) === 4, 'same numbers after a restart, also after a half-written line');
+  N.open(path.join(TMP, 'other-drive.csv'));
+  N.give([rec(18, 5)]);
+  ok(N.numberOf(rec(18, 1)) === 1 && N.numberOf(rec(18, 5)) === 5, 'another recordings folder: numbers kept, counting goes on');
+
   console.log('Sign-in limits and logs');
   for (let i = 0; i < 19; i++) S.failed('teacher-all:T', 20);
   ok(!S.blocked('teacher-all:T'), '19 wrong codes for one teacher across devices: not locked');

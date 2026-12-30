@@ -49,7 +49,10 @@ async function doBackup(full) {
       }
       st.setLastFullBackup(Date.now());
     }
-    for (const l of st.recordingsToBackUp()) {
+    const todo = st.recordingsToBackUp();
+    const numbers = path.join(st.P.logs, 'numbers.csv');
+    if ((full || todo.length) && fs.existsSync(numbers)) await copyOne(numbers, path.join(target, 'system_logs', 'numbers.csv'));
+    for (const l of todo) {
       const src = st.finalPath(l);
       if (!fs.existsSync(src)) continue; // removed by hand: the daily index sync forgets it
       const dest = path.join(target, 'recordings', ...l.relPath.split('/'));
