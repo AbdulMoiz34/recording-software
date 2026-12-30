@@ -194,13 +194,13 @@ export default function Recordings() {
           <div className={'table-wrap' + (waiting ? ' waiting' : '')}>
             <table>
               <thead>
-                <tr><th className="row-no">#</th><th>Cabin</th><th>Date</th><th>Time</th><th className="row-length">Duration</th><th className="row-size">Size</th><th>Status</th><th>Watched</th><th /></tr>
+                <tr><th>Cabin</th><th className="row-no" title="The recording's number in its cabin. It never changes.">No.</th><th>Date</th><th>Time</th><th className="row-length">Duration</th><th className="row-size">Size</th><th>Status</th><th>Watched</th><th /></tr>
               </thead>
               <tbody>
-                {shown.map((x, i) => (
+                {shown.map((x) => (
                   <tr key={x.path} className={(x.hidden ? 'is-hidden ' : '') + (x.watchedAt ? 'is-watched' : '')} onClick={() => setPlaying(x)}>
-                    <td className="num-cell row-no">{(page * PAGE + i + 1).toLocaleString()}</td>
                     <td><b>{label(x.cabin)}</b></td>
+                    <td className="num-cell row-no">{x.number?.toLocaleString() ?? '–'}</td>
                     <td>{x.date}</td>
                     <td>
                       <b>{x.time}</b>
